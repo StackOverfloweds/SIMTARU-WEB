@@ -294,3 +294,22 @@ code {
     border-right-color: var(--border);
   }
 }
+
+.app-navbar {
+  position: sticky;
+  top: 0;
+  z-index: 100;
+  width: 100%;
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border-bottom: 1px solid rgba(226, 232, 240, 0.8);
+  transition:
+    background 260ms ease,
+    box-shadow 260ms ease;
+}
+
+.app-navbar.is-scrolled {
+  background: rgba(255, 255, 255, 0.97);
+  box-shadow: 0 8px 24px rgba(23, 54, 107, 0.08);
+}
