@@ -1,5 +1,11 @@
 import { createApp } from 'vue'
-import './style.css'
+import { createPinia } from 'pinia'
 import App from './App.vue'
+import revealAll from './directives/revealAll'
+import './assets/styles/main.css'
 
-createApp(App).mount('#app')
+const app = createApp(App)
+const pinia = createPinia()
+app.use(pinia)
+app.directive('reveal-all', revealAll)
+app.mount('#app')
