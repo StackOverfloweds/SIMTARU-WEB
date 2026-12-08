@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { Layers3 } from 'lucide-vue-next'
 import { useLoadingStore } from './stores/loading'
@@ -12,6 +12,33 @@ const loadingStore = useLoadingStore()
 const showSplash = ref(true)
 const splashProgress = ref(0)
 const showPublicChrome = computed(() => route.meta.layout === 'public')
+const showRouteLoader = ref(false)
+let routeLoaderTimer = null
+
+const routeLoaderLabel = computed(() => {
+  const labels = {
+    'auth.login': 'Menyiapkan halaman masuk...',
+    'auth.register': 'Menyiapkan halaman pendaftaran...',
+    'public.home': 'Kembali ke beranda...',
+    'dashboard.preview': 'Menyiapkan dashboard...',
+  }
+  return labels[route.name] || 'Menyiapkan halaman...'
+})
+
+watch(() => route.fullPath, (nextPath, previousPath) => {
+  if (!previousPath || nextPath === previousPath) return
+  if (routeLoaderTimer) window.clearTimeout(routeLoaderTimer)
+  showRouteLoader.value = true
+  // Keep the transition visible long enough to feel intentional, without delaying navigation excessively.
+  routeLoaderTimer = window.setTimeout(() => {
+    showRouteLoader.value = false
+    routeLoaderTimer = null
+  }, 560)
+})
+
+onBeforeUnmount(() => {
+  if (routeLoaderTimer) window.clearTimeout(routeLoaderTimer)
+})
 
 onMounted(async () => {
   for (const stage of [{value:18,delay:120},{value:36,delay:180},{value:57,delay:220},{value:76,delay:220},{value:92,delay:180}]) {
@@ -31,18 +58,67 @@ onMounted(async () => {
     <div v-if="showSplash" class="splash-screen">
       <div class="splash-orb splash-orb--one"></div><div class="splash-orb splash-orb--two"></div>
       <div class="splash-content"><div class="splash-logo"><Layers3 :size="34" stroke-width="1.8"/></div><p class="splash-kicker">PEMERINTAH KABUPATEN KUTAI BARAT</p><h1>SIMTARU</h1><p class="splash-subtitle">Sistem Informasi Tata Ruang</p>
-        <div class="splash-progress" role="progressbar" aria-label="Progres persiapan aplikasi" :aria-valuenow="splashProgress" aria-valuemin="0" aria-valuemax="100"><span :style="{width:`${splashProgress}%`}"></span></div>
+        <div class="splash-progress" role="progressbar" :aria-valuenow="splashProgress" aria-valuemin="0" aria-valuemax="100"><span :style="{width:`${splashProgress}%`}"></span></div>
         <div class="splash-progress-meta"><p class="splash-loading">{{splashProgress===100?'Aplikasi siap digunakan':'Menyiapkan lingkungan aplikasi...'}}</p><strong>{{splashProgress}}%</strong></div>
       </div><span class="splash-version">SISTEM INFORMASI TATA RUANG · 1.0</span>
     </div>
   </Transition>
   <AppGlobalLoader/>
   <PublicNavbar v-if="showPublicChrome"/>
-  <RouterView/>
+  <RouterView v-slot="{ Component, route: viewRoute }">
+    <Transition name="route-page" mode="out-in" appear>
+      <component :is="Component" :key="viewRoute.fullPath" />
+    </Transition>
+  </RouterView>
   <PublicFooter v-if="showPublicChrome"/>
+
+  <Transition name="route-loader">
+    <div v-if="showRouteLoader" class="route-transition-loader" role="status" aria-live="polite" aria-label="Memuat halaman">
+      <div class="route-loader-glow route-loader-glow--one"></div>
+      <div class="route-loader-glow route-loader-glow--two"></div>
+      <div class="route-loader-card">
+        <div class="route-loader-mark"><Layers3 :size="30" stroke-width="1.7" /></div>
+        <div class="route-loader-brand">SIMTARU<span>.</span></div>
+        <div class="route-loader-caption">SISTEM INFORMASI TATA RUANG</div>
+        <div class="route-loader-indicator"><i></i><i></i><i></i></div>
+        <p>{{ routeLoaderLabel }}</p>
+        <div class="route-loader-line"><span></span></div>
+      </div>
+      <div class="route-loader-footnote">PEMERINTAH KABUPATEN KUTAI BARAT</div>
+    </div>
+  </Transition>
 </div>
 </template>
 <style>
 @import './assets/styles/public.css';
+@import './assets/styles/auth.css';
 #app > .min-h-screen { padding-top: 0 !important; }
+.splash-screen{position:fixed;inset:0;z-index:3000;display:grid;place-items:center;overflow:hidden;background:radial-gradient(circle at 50% 38%,#244B88 0%,#17366B 45%,#10264B 100%);color:#fff}
+.splash-content{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;text-align:center;padding:24px}
+.splash-logo{display:grid;width:76px;height:76px;place-items:center;margin-bottom:25px;border:1px solid rgba(247,201,40,.4);border-radius:23px;background:rgba(255,255,255,.07);color:#f7c928;box-shadow:0 15px 45px rgba(0,0,0,.15);animation:simtaru-logo-breathe 2s ease-in-out infinite}
+.splash-kicker{font-size:9px;font-weight:800;letter-spacing:.2em;color:rgba(255,255,255,.58)}
+.splash-content h1{margin:8px 0 0;font-size:38px;font-weight:900;letter-spacing:.18em;color:#fff}
+.splash-subtitle{margin-top:2px;color:rgba(255,255,255,.7);font-size:12px;letter-spacing:.06em}
+.splash-progress{width:220px;height:4px;margin-top:35px;overflow:hidden;border-radius:9px;background:rgba(255,255,255,.18)}
+.splash-progress span{display:block;height:100%;border-radius:9px;background:#f7c928;transition:width 240ms cubic-bezier(.2,.8,.2,1)}
+.splash-progress-meta{display:flex;width:220px;align-items:center;justify-content:space-between;gap:12px;margin-top:12px}
+.splash-loading{margin:0;color:rgba(255,255,255,.65);font-size:10px}
+.splash-progress-meta strong{color:#f7c928;font-size:11px;font-variant-numeric:tabular-nums}
+.splash-version{position:absolute;bottom:26px;color:rgba(255,255,255,.3);font-size:9px;letter-spacing:.15em}
+.splash-orb{position:absolute;width:540px;height:540px;border:1px solid rgba(255,255,255,.055);border-radius:50%;pointer-events:none}
+.splash-orb--one{transform:scale(1.25)}.splash-orb--two{transform:scale(1.65)}
+.splash-enter-active,.splash-leave-active{transition:opacity .45s ease,visibility .45s ease}.splash-leave-to{opacity:0;visibility:hidden}
+.route-transition-loader{position:fixed;inset:0;z-index:2600;display:grid;place-items:center;overflow:hidden;background:radial-gradient(ellipse at 50% 42%,rgba(36,75,136,.98),rgba(23,54,107,.99) 48%,#10264b 100%);color:#fff;backdrop-filter:blur(12px)}
+.route-loader-card{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;min-width:min(320px,calc(100vw - 48px));padding:38px 34px 32px;border:1px solid rgba(255,255,255,.12);border-radius:28px;background:linear-gradient(145deg,rgba(255,255,255,.10),rgba(255,255,255,.035));box-shadow:0 28px 90px rgba(0,0,0,.22);animation:route-card-in .45s cubic-bezier(.16,1,.3,1) both}
+.route-loader-mark{display:grid;width:66px;height:66px;place-items:center;margin-bottom:17px;border:1px solid rgba(247,201,40,.48);border-radius:21px;background:rgba(247,201,40,.09);color:#f7c928;box-shadow:0 10px 34px rgba(0,0,0,.12);animation:simtaru-logo-breathe 1.8s ease-in-out infinite}
+.route-loader-brand{font-size:25px;font-weight:900;letter-spacing:.16em}.route-loader-brand span{color:#f7c928}.route-loader-caption{margin-top:4px;color:rgba(255,255,255,.48);font-size:8px;font-weight:800;letter-spacing:.19em}
+.route-loader-indicator{display:flex;align-items:center;gap:5px;height:22px;margin-top:27px}.route-loader-indicator i{width:5px;height:13px;border-radius:5px;background:#f7c928;animation:route-bars .85s ease-in-out infinite}.route-loader-indicator i:nth-child(2){height:20px;animation-delay:.13s}.route-loader-indicator i:nth-child(3){animation-delay:.26s}
+.route-loader-card p{margin:10px 0 0;color:rgba(255,255,255,.78);font-size:11px;letter-spacing:.025em}.route-loader-line{width:190px;height:3px;margin-top:20px;overflow:hidden;border-radius:10px;background:rgba(255,255,255,.15)}.route-loader-line span{display:block;width:38%;height:100%;border-radius:inherit;background:linear-gradient(90deg,#e9b916,#fff0a8,#f7c928);animation:route-line 1.05s ease-in-out infinite}
+.route-loader-glow{position:absolute;width:420px;height:420px;border:1px solid rgba(255,255,255,.055);border-radius:50%;pointer-events:none}.route-loader-glow--one{transform:scale(1.05);animation:route-orbit 12s linear infinite}.route-loader-glow--two{transform:scale(1.48);animation:route-orbit 18s linear infinite reverse}.route-loader-footnote{position:absolute;bottom:25px;color:rgba(255,255,255,.32);font-size:8px;font-weight:700;letter-spacing:.18em}
+.route-loader-enter-active,.route-loader-leave-active{transition:opacity .28s ease,backdrop-filter .28s ease}.route-loader-enter-from,.route-loader-leave-to{opacity:0}
+.route-page-enter-active,.route-page-leave-active{transition:opacity .24s ease,transform .32s cubic-bezier(.2,.7,.2,1),filter .32s ease}.route-page-enter-from{opacity:0;transform:translateY(12px);filter:blur(3px)}.route-page-leave-to{opacity:0;transform:translateY(-7px);filter:blur(2px)}
+@keyframes route-card-in{from{opacity:0;transform:translateY(14px) scale(.97)}to{opacity:1;transform:translateY(0) scale(1)}}@keyframes route-bars{0%,100%{transform:scaleY(.55);opacity:.6}50%{transform:scaleY(1);opacity:1}}@keyframes route-line{from{transform:translateX(-115%)}to{transform:translateX(280%)}}@keyframes route-orbit{to{transform:rotate(360deg) scale(1.05)}}
+@media(prefers-reduced-motion:reduce){.route-loader-mark,.route-loader-indicator i,.route-loader-line span,.route-loader-glow{animation:none}.route-page-enter-active,.route-page-leave-active,.route-loader-enter-active,.route-loader-leave-active{transition:none}}
+@keyframes simtaru-logo-breathe{0%,100%{transform:translateY(0)}50%{transform:translateY(-5px)}}
+@media(max-width:767px){.splash-progress,.splash-progress-meta{width:min(220px,70vw)}}
 </style>
