@@ -1,11 +1,12 @@
 <script setup>
-import { ref, watch, onMounted, onUnmounted } from 'vue'
+import { ref, watch, onMounted, onUnmounted, computed } from 'vue'
 import { useRoute } from 'vue-router'
 import { Menu, X, Layers3, ArrowUpRight } from 'lucide-vue-next'
 
 const route = useRoute()
 const mobileOpen = ref(false)
 const scrolled = ref(false)
+const isWebgis = computed(() => route.name === 'public.webgis')
 const links = [
   { label: 'Beranda', to: '/#beranda' },
   { label: 'Profil', to: '/#profil' },
@@ -23,7 +24,7 @@ onUnmounted(() => window.removeEventListener('scroll', onScroll))
 </script>
 
 <template>
-<header class="public-nav" :class="{ 'public-nav--scrolled': scrolled, 'public-nav--open': mobileOpen }">
+<header class="public-nav" :class="{ 'public-nav--scrolled': scrolled || isWebgis, 'public-nav--open': mobileOpen }">
   <div class="public-nav__inner">
     <RouterLink to="/" class="public-brand" aria-label="SIMTARU beranda" @click="closeMenu">
       <span class="public-brand__mark"><Layers3 :size="25" /></span>

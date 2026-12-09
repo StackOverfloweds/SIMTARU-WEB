@@ -9,6 +9,7 @@ import AdminDashboard from '../pages/admin/AdminDashboard.vue'
 import AdminModulePlaceholder from '../pages/admin/AdminModulePlaceholder.vue'
 import DataManagement from '../pages/admin/DataManagement.vue'
 import SpatialPlanManagement from '../pages/admin/SpatialPlanManagement.vue'
+import WebGIS from '../pages/WebGIS.vue'
 
 const adminModules = [
 
@@ -51,7 +52,8 @@ const router = createRouter({
       ],
     },
     { path: '/dashboard-preview', name: 'dashboard.preview', redirect: { name: 'admin.dashboard' } },
-    ...['webgis','dokumen','berita','pengaduan','wilayah','profil'].map((path) => ({
+    { path: '/webgis', name: 'public.webgis', component: WebGIS, meta: { layout: 'webgis', title: 'WebGIS' } },
+    ...['dokumen','berita','pengaduan','wilayah','profil'].map((path) => ({
       path: `/${path}`, name: `public.${path}`, component: ComingSoon, meta: { layout: 'public' },
     })),
     { path: '/:pathMatch(.*)*', redirect: '/' },
