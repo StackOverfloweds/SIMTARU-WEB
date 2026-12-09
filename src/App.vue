@@ -21,6 +21,10 @@ const routeLoaderLabel = computed(() => {
     'auth.register': 'Menyiapkan halaman pendaftaran...',
     'public.home': 'Kembali ke beranda...',
     'dashboard.preview': 'Menyiapkan dashboard...',
+    'admin.dashboard': 'Menyiapkan dashboard administrasi...',
+    'admin.spatial': 'Menyiapkan data spasial...',
+    'admin.rtrw': 'Menyiapkan modul RTRW...',
+    'admin.rdtr': 'Menyiapkan modul RDTR...',
   }
   return labels[route.name] || 'Menyiapkan halaman...'
 })
@@ -92,6 +96,7 @@ onMounted(async () => {
 <style>
 @import './assets/styles/public.css';
 @import './assets/styles/auth.css';
+@import './assets/styles/admin.css';
 #app > .min-h-screen { padding-top: 0 !important; }
 .splash-screen{position:fixed;inset:0;z-index:3000;display:grid;place-items:center;overflow:hidden;background:radial-gradient(circle at 50% 38%,#244B88 0%,#17366B 45%,#10264B 100%);color:#fff}
 .splash-content{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;text-align:center;padding:24px}

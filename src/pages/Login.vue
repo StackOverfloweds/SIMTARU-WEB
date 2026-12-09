@@ -40,7 +40,7 @@ async function submit() {
 }
 function closeFeedback() {
   feedback.value.open = false
-  if (feedback.value.type === 'success') router.push('/dashboard-preview')
+  if (feedback.value.type === 'success') router.push('/admin/dashboard')
 }
 </script>
 <template>
