@@ -1,5 +1,6 @@
 <script setup>
 import { ArrowRight, ArrowUpRight, MapPinned, FileText, Newspaper, MessageSquareText, Building2, Map, Layers3, ShieldCheck, Compass } from 'lucide-vue-next'
+import GovernmentCampus3D from '@/components/public/GovernmentCampus3D.vue'
 
 const services = [
   { icon: MapPinned, number: '01', title: 'WebGIS Tata Ruang', text: 'Jelajahi informasi tata ruang melalui peta interaktif dan layer tematik.', to: '/webgis' },
@@ -46,13 +47,9 @@ const news = [
   <section id="wilayah" class="region-section">
     <div class="page-container region-layout">
       <div class="region-copy"><div class="section-overline section-overline--gold">MENGENAL DAERAH</div><h2>Kabupaten Kutai Barat dalam <em>satu pandangan.</em></h2><p>Temukan gambaran wilayah, informasi administrasi, dan data spasial yang menjadi bagian dari penyelenggaraan penataan ruang daerah.</p><RouterLink to="/wilayah" class="region-link">Lihat informasi wilayah <ArrowRight :size="17"/></RouterLink></div>
-      <div class="region-visual"><div class="region-map-grid"></div><div class="region-map-art">
-        <svg viewBox="0 0 500 440" role="img" aria-label="Ilustrasi peta wilayah">
-          <defs><linearGradient id="regionLand" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#E7D9A6"/><stop offset="1" stop-color="#A8B98A"/></linearGradient></defs>
-          <path d="M118 28 190 42 236 20 287 53 346 42 389 91 421 143 398 194 432 243 394 302 337 324 292 389 237 365 190 402 141 365 99 322 68 270 85 220 55 170 83 116Z" fill="url(#regionLand)" stroke="#F7EBCB" stroke-width="3"/>
-          <path d="m83 116 112 46 41-142m0 142 53 84 100-155m-100 155 48 124m-48-124-99 28-49 92m49-92-105-74m105 74 45 203m-45-203 153-3 90 73" fill="none" stroke="#758A69" stroke-width="2" stroke-dasharray="5 7"/>
-          <path d="M111 274c61-69 94-68 143-22s92 44 140-18" fill="none" stroke="#F7C928" stroke-width="4" stroke-linecap="round"/><circle cx="254" cy="252" r="9" fill="#17366B" stroke="#fff" stroke-width="5"/>
-        </svg></div><div class="map-caption"><MapPinned :size="17"/><span><strong>KUTAI BARAT</strong><small>INFORMASI GEOSPASIAL DAERAH</small></span></div><div class="region-coordinate">KALIMANTAN TIMUR<br>INDONESIA</div></div>
+      <div class="region-visual region-visual--3d">
+        <GovernmentCampus3D />
+      </div>
     </div>
   </section>
 

@@ -31,6 +31,42 @@ const loadedFeatures = computed(() => layerItems.value.reduce((total, layer) => 
 const isAnyLayerLoading = computed(() => loadingLayerIds.value.length > 0)
 const palette = ['#b45d43', '#377bb4', '#c18a34', '#39967b', '#8069b5', '#2796a2', '#8b6b45']
 
+const propertyLabels = {
+  feature_code: 'Kode fitur', source_fid: 'ID sumber', name: 'Nama',
+  JNSRSR: 'Jenis prasarana', NAMOBJ: 'Nama objek', ORDE01: 'Kode klasifikasi 1',
+  ORDE02: 'Kode klasifikasi 2', REMARK: 'Keterangan', SBDATA: 'Sumber data',
+  STSJRN: 'Status jaringan', WADMKK: 'Kabupaten/Kota', WADMPR: 'Provinsi',
+  Shape_Length: 'Panjang geometri', Shape_Area: 'Luas geometri',
+}
+const propertyGroups = [
+  { title: 'Informasi objek', keys: ['NAMOBJ', 'name', 'feature_code', 'source_fid'] },
+  { title: 'Klasifikasi dan kondisi', keys: ['JNSRSR', 'ORDE01', 'ORDE02', 'STSJRN', 'REMARK'] },
+  { title: 'Wilayah administratif', keys: ['WADMKK', 'WADMPR'] },
+  { title: 'Sumber dan geometri', keys: ['SBDATA', 'Shape_Length', 'Shape_Area'] },
+]
+const identifyGroups = computed(() => {
+  const properties = selectedFeature.value?.properties || {}
+  const used = new Set()
+  const groups = propertyGroups.map(group => ({
+    ...group,
+    items: group.keys
+      .filter(key => Object.prototype.hasOwnProperty.call(properties, key) && properties[key] !== null && properties[key] !== '')
+      .map(key => { used.add(key); return { key, label: propertyLabels[key] || key, value: formatPropertyValue(properties[key]) } }),
+  })).filter(group => group.items.length)
+  const otherItems = Object.entries(properties)
+    .filter(([key, value]) => !used.has(key) && value !== null && value !== '')
+    .map(([key, value]) => ({ key, label: propertyLabels[key] || key, value: formatPropertyValue(value) }))
+  if (otherItems.length) groups.push({ title: 'Informasi lainnya', items: otherItems })
+  return groups
+})
+
+function formatPropertyValue(value) {
+  if (typeof value === 'boolean') return value ? 'Ya' : 'Tidak'
+  if (typeof value === 'number') return new Intl.NumberFormat('id-ID', { maximumFractionDigits: 8 }).format(value)
+  if (Array.isArray(value) || (value && typeof value === 'object')) return JSON.stringify(value)
+  return String(value)
+}
+
 function getRows(response) {
   const payload = unwrap(response)
   if (Array.isArray(payload)) return payload
@@ -314,9 +350,20 @@ onBeforeUnmount(() => {
             <template v-else>
               <div class="webgis-panel-heading"><div><strong>Identifikasi Objek</strong><small>Klik objek pada peta untuk melihat atributnya</small></div></div>
               <div v-if="selectedFeature" class="webgis-feature-info">
-                <strong>{{ selectedFeature.layerName }}</strong>
-                <small>{{ selectedFeature.geometryType }}</small>
-                <pre>{{ JSON.stringify(selectedFeature.properties, null, 2) }}</pre>
+                <div class="identify-feature-heading">
+                  <div class="identify-feature-icon"><Info :size="17"/></div>
+                  <div class="identify-feature-title"><strong>{{ selectedFeature.properties?.NAMOBJ || selectedFeature.properties?.name || selectedFeature.layerName }}</strong><small>{{ selectedFeature.layerName }}</small></div>
+                </div>
+                <div class="identify-feature-meta"><span>{{ selectedFeature.geometryType }}</span><span v-if="selectedFeature.properties?.WADMKK">{{ selectedFeature.properties.WADMKK }}</span></div>
+                <section v-for="group in identifyGroups" :key="group.title" class="identify-property-group">
+                  <h4>{{ group.title }}</h4>
+                  <dl>
+                    <div v-for="item in group.items" :key="item.key" class="identify-property-row">
+                      <dt>{{ item.label }}</dt><dd>{{ item.value }}</dd>
+                    </div>
+                  </dl>
+                </section>
+                <p v-if="!identifyGroups.length" class="webgis-empty-identify">Objek ini belum memiliki atribut tambahan.</p>
               </div>
               <p v-else class="webgis-empty-identify">Belum ada objek yang dipilih.</p>
             </template>
@@ -335,5 +382,5 @@ onBeforeUnmount(() => {
 .simtaru-loading-overlay strong{font-size:13px;color:#17366b}.simtaru-loading-overlay small{font-size:11px;color:#64748b}
 .simtaru-layer-spinner{animation:simtaru-spin .8s linear infinite;color:#bd9b32;flex-shrink:0}
 @keyframes simtaru-spin{to{transform:rotate(360deg)}}
-.webgis-error{color:#b23d38;font-size:11px;margin:8px 0}.webgis-feature-info{margin-top:14px;border-top:1px solid #e8edf4;padding-top:12px;font-size:11px}.webgis-feature-info pre{white-space:pre-wrap;word-break:break-word;max-height:300px;overflow:auto;background:#f7f9fc;padding:9px;border-radius:8px}.webgis-empty-identify{font-size:11px;color:#8491a2;margin-top:12px}
+.webgis-error{color:#b23d38;font-size:11px;margin:8px 0}.webgis-feature-info{margin-top:12px;border-top:1px solid #e8edf4;padding-top:12px;font-size:11px}.identify-feature-heading{display:flex;align-items:center;gap:10px;padding:3px 0 10px}.identify-feature-icon{display:grid;place-items:center;width:34px;height:34px;flex:none;border-radius:10px;background:#edf3fa;color:#315b91}.identify-feature-title{display:grid;gap:3px;min-width:0}.identify-feature-title strong{color:#203d63;font-size:12px;line-height:1.45}.identify-feature-title small{color:#8a98aa;font-size:9px}.identify-feature-meta{display:flex;flex-wrap:wrap;gap:6px;margin:2px 0 14px}.identify-feature-meta span{padding:5px 8px;border-radius:20px;background:#f0f4f8;color:#526984;font-size:9px;font-weight:750}.identify-property-group{margin:12px 0 0;padding-top:10px;border-top:1px solid #edf0f4}.identify-property-group h4{margin:0 0 7px;color:#a18437;font-size:9px;font-weight:900;letter-spacing:.5px;text-transform:uppercase}.identify-property-group dl{display:grid;gap:0;margin:0}.identify-property-row{display:grid;grid-template-columns:minmax(95px,.8fr) minmax(0,1.2fr);gap:10px;padding:7px 0;border-bottom:1px solid #f0f2f5}.identify-property-row dt{color:#8492a4;font-size:9px;line-height:1.55}.identify-property-row dd{margin:0;color:#344d6a;font-size:10px;font-weight:700;line-height:1.6;overflow-wrap:anywhere;text-align:right}.webgis-empty-identify{font-size:11px;color:#8491a2;margin-top:12px}
 </style>

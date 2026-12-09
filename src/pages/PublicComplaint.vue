@@ -1,11 +1,9 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
-import { MessageSquare, Send, RefreshCw, UserCircle2, LogIn } from 'lucide-vue-next'
-import { useAuthStore } from '../stores/auth'
+import { onMounted, ref } from 'vue'
+import { MessageSquare, Send, RefreshCw, UserCircle2 } from 'lucide-vue-next'
 import { simtaruApi } from '../services/simtaru'
 import { unwrap, apiMessage } from '../services/api'
 
-const auth = useAuthStore()
 const comments = ref([])
 const message = ref('')
 const loading = ref(false)
@@ -14,7 +12,6 @@ const error = ref('')
 const success = ref('')
 const page = ref(1)
 const lastPage = ref(1)
-const canComment = computed(() => auth.isAuthenticated)
 
 function formatDate(value) {
   if (!value) return ''
@@ -33,7 +30,6 @@ async function loadComments(targetPage = 1) {
   finally { loading.value = false }
 }
 async function postComment() {
-  if (!canComment.value) { window.location.assign('/login?redirect=%2Fpengaduan'); return }
   if (!message.value.trim()) return
   submitting.value = true; error.value = ''; success.value = ''
   try {
@@ -58,12 +54,12 @@ onMounted(() => loadComments())
     <form class="comment-composer" @submit.prevent="postComment">
       <div class="composer-avatar"><UserCircle2 :size="26"/></div>
       <div class="composer-main">
-        <div class="composer-title">{{ auth.isAuthenticated ? (auth.user?.name || auth.user?.username || 'Pengguna SIMTARU') : 'Bergabung dalam diskusi' }}</div>
-        <textarea v-model="message" rows="3" maxlength="5000" :disabled="!canComment" :placeholder="canComment ? 'Tulis komentar atau pengaduan Anda...' : 'Silakan login untuk menulis komentar.'"></textarea>
+        <div class="composer-title">Warga / Pengunjung SIMTARU</div>
+        <textarea v-model="message" rows="3" maxlength="5000" :placeholder="'Tulis komentar atau pengaduan Anda...'"></textarea>
         <div class="composer-footer"><small>{{ message.length }}/5000 karakter · Hindari data pribadi dan kata-kata tidak pantas.</small>
-          <button type="submit" :disabled="!canComment || !message.trim() || submitting"><Send :size="15"/> {{ submitting ? 'Mengirim...' : 'Komentar' }}</button>
+          <button type="submit" :disabled="!message.trim() || submitting"><Send :size="15"/> {{ submitting ? 'Mengirim...' : 'Komentar' }}</button>
         </div>
-        <a v-if="!canComment" class="comment-login" href="/login?redirect=%2Fpengaduan"><LogIn :size="14"/> Login untuk berkomentar</a>
+        <p class="comment-public-note">Anda dapat berkomentar tanpa akun. Nama tampilan akan dibuat otomatis oleh sistem.</p>
       </div>
     </form>
     <p v-if="success" class="comment-success">{{ success }}</p>
@@ -90,7 +86,7 @@ onMounted(() => loadComments())
 .composer-footer{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px}
 .composer-footer small{color:#8a99ab;font-size:9px}.composer-footer button,.comments-heading button,.comment-pagination button{display:inline-flex;align-items:center;gap:6px;padding:9px 13px;border:0;border-radius:7px;background:#1d4779;color:#fff;font-size:10px;font-weight:800;cursor:pointer}
 .composer-footer button:disabled,.comment-pagination button:disabled{opacity:.45;cursor:not-allowed}
-.comment-login{display:inline-flex;align-items:center;gap:6px;margin-top:10px;color:#315b91;font-size:10px;font-weight:800;text-decoration:none}
+.comment-public-note{margin:9px 0 0;color:#8795a7;font-size:9px;line-height:1.6}
 .comments-heading{display:flex;align-items:center;justify-content:space-between;margin:30px 0 14px}.comments-heading span{color:#a18437;font-size:8px;font-weight:900;letter-spacing:1.2px}.comments-heading h2{margin:5px 0;color:#244366;font-size:20px;font-weight:900}
 .comments-heading button{background:#eaf0f8;color:#315b91}.public-comment{display:flex;gap:12px;padding:17px 4px;border-bottom:1px solid #e8edf3}
 .comment-avatar{width:36px;height:36px;font-size:13px}.comment-body{flex:1;min-width:0}.comment-body header{display:flex;align-items:center;gap:10px}.comment-body strong{color:#294666;font-size:11px}.comment-body time{color:#9aa6b4;font-size:8px}.comment-body p{margin:7px 0 0;color:#61738a;font-size:11px;line-height:1.8;white-space:pre-wrap;overflow-wrap:anywhere}
