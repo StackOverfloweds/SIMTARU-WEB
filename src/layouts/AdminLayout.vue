@@ -3,7 +3,7 @@ import { computed, ref } from 'vue'
 import { useRoute, useRouter, RouterLink, RouterView } from 'vue-router'
 import {
   Layers3, LayoutDashboard, Map, Database, FileText, Users, Newspaper,
-  ClipboardList, ScrollText, Settings, MapPinned, ChevronLeft, ChevronRight, Tags, MessageSquareWarning,
+  ClipboardList, ScrollText, Settings, MapPinned, ShieldCheck, ChevronLeft, ChevronRight, Tags, MessageSquareWarning,
   Menu, X, Bell, Search, LogOut, ChevronDown, PanelLeftClose, PanelLeftOpen,
 } from 'lucide-vue-next'
 
@@ -27,6 +27,7 @@ const navGroups = [
   { label: 'KONTEN & LAYANAN', items: [
     { label: 'Document', icon: FileText, to: '/admin/dokumen', name: 'admin.documents' },
     { label: 'Pengguna', icon: Users, to: '/admin/pengguna', name: 'admin.users' },
+    { label: 'Role & Hak Akses', icon: ShieldCheck, to: '/admin/hak-akses', name: 'admin.permissions' },
     { label: 'News', icon: Newspaper, to: '/admin/berita', name: 'admin.news' },
     { label: 'Complaint', icon: MessageSquareWarning, to: '/admin/pengaduan', name: 'admin.complaints' },
     { label: 'Laporan', icon: ClipboardList, to: '/admin/laporan', name: 'admin.reports' },

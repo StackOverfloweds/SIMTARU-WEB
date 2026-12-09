@@ -9,8 +9,8 @@ const scrolled = ref(false)
 const isWebgis = computed(() => route.name === 'public.webgis')
 const links = [
   { label: 'Beranda', to: '/#beranda' },
-  { label: 'Profil', to: '/#profil' },
-  { label: 'Informasi Wilayah', to: '/#wilayah' },
+  { label: 'Profil', to: '/profil' },
+  { label: 'Informasi Wilayah', to: '/wilayah' },
   { label: 'WebGIS', to: '/webgis' },
   { label: 'Dokumen', to: '/dokumen' },
   { label: 'Berita', to: '/berita' },

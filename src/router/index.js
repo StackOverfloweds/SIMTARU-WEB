@@ -9,19 +9,29 @@ import AdminDashboard from '../pages/admin/AdminDashboard.vue'
 import AdminModulePlaceholder from '../pages/admin/AdminModulePlaceholder.vue'
 import DataManagement from '../pages/admin/DataManagement.vue'
 import SpatialPlanManagement from '../pages/admin/SpatialPlanManagement.vue'
+import BackendFeatureManagement from '../pages/admin/BackendFeatureManagement.vue'
+import PublicNews from '../pages/PublicNews.vue'
+import PublicComplaint from '../pages/PublicComplaint.vue'
 import WebGIS from '../pages/WebGIS.vue'
+import AdminWorkspace from '../pages/admin/AdminWorkspace.vue'
+import PublicDocuments from '../pages/PublicDocuments.vue'
+import ThematicData from '../pages/admin/ThematicData.vue'
+import PermissionManagement from '../pages/admin/PermissionManagement.vue'
+import PublicProfile from '../pages/PublicProfile.vue'
+import PublicRegions from '../pages/PublicRegions.vue'
 
 const adminModules = [
 
-  { path: 'data-tematik', name: 'admin.thematic', title: 'Data Tematik', description: 'Kelola data tematik pendukung informasi tata ruang.' },
-  { path: 'layers', name: 'admin.layers', title: 'Peta & Layer', description: 'Atur layer peta, kategori, gaya visual, dan publikasi WebGIS.' },
-  { path: 'wilayah', name: 'admin.regions', title: 'Wilayah Administrasi', description: 'Kelola hierarki provinsi, kabupaten, kecamatan, dan kampung/kelurahan.' },
+  { path: 'data-tematik', name: 'admin.thematic', component: ThematicData, meta: { title: 'Data Tematik', description: 'Kelola katalog data tematik pendukung informasi tata ruang.' } },
+  { path: 'layers', name: 'admin.layers', component: BackendFeatureManagement, meta: { title: 'Peta & Layer', description: 'Kelola metadata layer, field atribut, statistik, dan konfigurasi gaya visual.' } },
+  { path: 'wilayah', name: 'admin.regions', component: AdminWorkspace, meta: { title: 'Wilayah Administrasi', description: 'Kelola hierarki provinsi, kabupaten, kecamatan, dan kampung/kelurahan.', workspace: 'regions' } },
 
-  { path: 'pengguna', name: 'admin.users', title: 'Pengguna', description: 'Kelola akun, peran, status pengguna, dan hak akses sistem.' },
+  { path: 'pengguna', name: 'admin.users', component: AdminWorkspace, meta: { title: 'Pengguna', description: 'Kelola akun dan status pengguna SIMTARU.', workspace: 'users' } },
+  { path: 'hak-akses', name: 'admin.permissions', component: PermissionManagement, meta: { title: 'Role & Hak Akses', description: 'Atur matriks izin pengguna berdasarkan role dan modul.' } },
 
-  { path: 'laporan', name: 'admin.reports', title: 'Laporan', description: 'Pantau laporan layanan dan rekapitulasi aktivitas pengelolaan.' },
-  { path: 'audit-log', name: 'admin.audit', title: 'Audit Log', description: 'Telusuri riwayat aktivitas pengguna dan perubahan data sistem.' },
-  { path: 'pengaturan', name: 'admin.settings', title: 'Pengaturan', description: 'Atur konfigurasi umum dan preferensi administrasi SIMTARU.' },
+  { path: 'laporan', name: 'admin.reports', component: AdminWorkspace, meta: { title: 'Laporan', description: 'Pantau rekapitulasi data dan aktivitas pengelolaan SIMTARU.', workspace: 'reports' } },
+  { path: 'audit-log', name: 'admin.audit', component: AdminWorkspace, meta: { title: 'Audit Log', description: 'Telusuri riwayat aktivitas pengguna dan perubahan data sistem.', workspace: 'audit' } },
+  { path: 'pengaturan', name: 'admin.settings', component: AdminWorkspace, meta: { title: 'Pengaturan Sistem', description: 'Atur konfigurasi umum dan preferensi administrasi SIMTARU.', workspace: 'settings' } },
 ]
 
 const router = createRouter({
@@ -48,14 +58,14 @@ const router = createRouter({
         { path: 'pengaduan', name: 'admin.complaints', component: DataManagement, meta: { title: 'Complaint', description: 'Tinjau laporan masyarakat, verifikasi informasi, dan pantau tindak lanjut.', dataModule: 'complaints' } },
         { path: 'rtrw', name: 'admin.rtrw', component: SpatialPlanManagement, meta: { title: 'RTRW', description: 'Kelola dokumen, struktur ruang, pola ruang, dan kawasan strategis Kabupaten Kutai Barat.', planType: 'rtrw' } },
         { path: 'rdtr', name: 'admin.rdtr', component: SpatialPlanManagement, meta: { title: 'RDTR', description: 'Kelola wilayah perencanaan, blok, zona, subzona, dan ketentuan pemanfaatan ruang.', planType: 'rdtr' } },
-        ...adminModules.map((module) => ({ path: module.path, name: module.name, component: AdminModulePlaceholder, meta: { title: module.title, description: module.description } })),
+        ...adminModules.map((module) => ({ path: module.path, name: module.name, component: module.component || AdminModulePlaceholder, meta: module.meta || { title: module.title, description: module.description } })),
       ],
     },
     { path: '/dashboard-preview', name: 'dashboard.preview', redirect: { name: 'admin.dashboard' } },
     { path: '/webgis', name: 'public.webgis', component: WebGIS, meta: { layout: 'webgis', title: 'WebGIS' } },
-    ...['dokumen','berita','pengaduan','wilayah','profil'].map((path) => ({
-      path: `/${path}`, name: `public.${path}`, component: ComingSoon, meta: { layout: 'public' },
-    })),
+    { path: '/berita', name: 'public.berita', component: PublicNews, meta: { layout: 'public' } },
+    { path: '/pengaduan', name: 'public.pengaduan', component: PublicComplaint, meta: { layout: 'public' } },
+    ...['dokumen','wilayah','profil'].map((path) => ({ path: `/${path}`, name: `public.${path}`, component: path === 'dokumen' ? PublicDocuments : path === 'wilayah' ? PublicRegions : PublicProfile, meta: { layout: 'public' } })),
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],
 })
