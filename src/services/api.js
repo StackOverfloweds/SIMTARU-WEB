@@ -1,8 +1,9 @@
 import axios from 'axios'
 import { useLoadingStore } from '@/stores/loading'
 
-const api = axios.create({
-  baseURL: import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000/api/v1',
+export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000/api/v1'
+export const api = axios.create({
+  baseURL: API_BASE_URL,
   headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
   timeout: 30000,
 })
@@ -12,7 +13,8 @@ api.interceptors.request.use((config) => {
     useLoadingStore().startRequest()
     config._globalLoadingStarted = true
   }
-  // Token JWT akan dipasang dari auth store ketika modul autentikasi dibuat.
+  const token = localStorage.getItem('simtaru_access_token') || sessionStorage.getItem('simtaru_access_token')
+  if (token) config.headers.Authorization = `Bearer ${token}`
   return config
 })
 
@@ -25,7 +27,19 @@ function releaseLoading(config) {
 
 api.interceptors.response.use(
   (response) => { releaseLoading(response.config); return response },
-  (error) => { releaseLoading(error.config); return Promise.reject(error) },
+  (error) => {
+    releaseLoading(error.config)
+    if (error.response?.status === 401 && !error.config?.skipAuthRedirect) {
+      localStorage.removeItem('simtaru_access_token')
+      localStorage.removeItem('simtaru_user')
+      if (window.location.pathname.startsWith('/admin')) window.location.assign('/login?expired=1')
+    }
+    return Promise.reject(error)
+  },
 )
 
+export function unwrap(response) { return response?.data?.data ?? response?.data }
+export function apiMessage(error, fallback = 'Permintaan gagal diproses.') {
+  return error?.response?.data?.message || error?.response?.data?.errors && Object.values(error.response.data.errors).flat().join(' ') || error?.message || fallback
+}
 export default api

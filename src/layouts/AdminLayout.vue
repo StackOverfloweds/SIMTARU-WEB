@@ -1,5 +1,6 @@
 <script setup>
 import { computed, ref } from 'vue'
+import { useAuthStore } from '../stores/auth'
 import { useRoute, useRouter, RouterLink, RouterView } from 'vue-router'
 import {
   Layers3, LayoutDashboard, Map, Database, FileText, Users, Newspaper,
@@ -9,38 +10,43 @@ import {
 
 const route = useRoute()
 const router = useRouter()
+const auth = useAuthStore()
 const mobileOpen = ref(false)
 const collapsed = ref(false)
 const navGroups = [
   { label: 'MENU UTAMA', items: [
-    { label: 'Dashboard', icon: LayoutDashboard, to: '/admin/dashboard', name: 'admin.dashboard' },
+    { label: 'Dashboard', icon: LayoutDashboard, to: '/admin/dashboard', name: 'admin.dashboard', permission: null },
   ]},
   { label: 'PENGELOLAAN DATA', items: [
-    { label: 'Data Spasial', icon: Database, to: '/admin/data-spasial', name: 'admin.spatial' },
-    { label: 'Category', icon: Tags, to: '/admin/kategori', name: 'admin.categories' },
-    { label: 'RTRW', icon: MapPinned, to: '/admin/rtrw', name: 'admin.rtrw' },
-    { label: 'RDTR', icon: Map, to: '/admin/rdtr', name: 'admin.rdtr' },
-    { label: 'Data Tematik', icon: Layers3, to: '/admin/data-tematik', name: 'admin.thematic' },
-    { label: 'Peta & Layer', icon: Map, to: '/admin/layers', name: 'admin.layers' },
-    { label: 'Wilayah Administrasi', icon: MapPinned, to: '/admin/wilayah', name: 'admin.regions' },
+    { label: 'Data Spasial', icon: Database, to: '/admin/data-spasial', name: 'admin.spatial', permission: 'gis.datasets.view' },
+    { label: 'Category', icon: Tags, to: '/admin/kategori', name: 'admin.categories', permission: 'news-categories.view' },
+    { label: 'RTRW', icon: MapPinned, to: '/admin/rtrw', name: 'admin.rtrw', permission: 'gis.layers.view' },
+    { label: 'RDTR', icon: Map, to: '/admin/rdtr', name: 'admin.rdtr', permission: 'gis.layers.view' },
+    { label: 'Data Tematik', icon: Layers3, to: '/admin/data-tematik', name: 'admin.thematic', permission: 'gis.datasets.view' },
+    { label: 'Peta & Layer', icon: Map, to: '/admin/layers', name: 'admin.layers', permission: 'gis.layers.view' },
+    { label: 'Wilayah Administrasi', icon: MapPinned, to: '/admin/wilayah', name: 'admin.regions', permission: 'regions.view' },
   ]},
   { label: 'KONTEN & LAYANAN', items: [
-    { label: 'Document', icon: FileText, to: '/admin/dokumen', name: 'admin.documents' },
-    { label: 'Pengguna', icon: Users, to: '/admin/pengguna', name: 'admin.users' },
-    { label: 'Role & Hak Akses', icon: ShieldCheck, to: '/admin/hak-akses', name: 'admin.permissions' },
-    { label: 'News', icon: Newspaper, to: '/admin/berita', name: 'admin.news' },
-    { label: 'Complaint', icon: MessageSquareWarning, to: '/admin/pengaduan', name: 'admin.complaints' },
-    { label: 'Laporan', icon: ClipboardList, to: '/admin/laporan', name: 'admin.reports' },
+    { label: 'Document', icon: FileText, to: '/admin/dokumen', name: 'admin.documents', permission: 'documents.view' },
+    { label: 'Pengguna', icon: Users, to: '/admin/pengguna', name: 'admin.users', permission: 'users.view' },
+    { label: 'Role & Hak Akses', icon: ShieldCheck, to: '/admin/hak-akses', name: 'admin.permissions', permissionAll: ['roles.view', 'permissions.view'] },
+    { label: 'News', icon: Newspaper, to: '/admin/berita', name: 'admin.news', permission: 'news.view' },
+    { label: 'Complaint', icon: MessageSquareWarning, to: '/admin/pengaduan', name: 'admin.complaints', permission: 'complaints.view' },
+    { label: 'Laporan', icon: ClipboardList, to: '/admin/laporan', name: 'admin.reports', permission: 'reports.view' },
   ]},
   { label: 'SISTEM', items: [
-    { label: 'Audit Log', icon: ScrollText, to: '/admin/audit-log', name: 'admin.audit' },
-    { label: 'Pengaturan', icon: Settings, to: '/admin/pengaturan', name: 'admin.settings' },
+    { label: 'Audit Log', icon: ScrollText, to: '/admin/audit-log', name: 'admin.audit', permission: 'audit.view' },
+    { label: 'Pengaturan', icon: Settings, to: '/admin/pengaturan', name: 'admin.settings', permission: 'settings.view' },
   ]},
 ]
 const pageTitle = computed(() => route.meta.title || 'Dashboard')
 const pageDescription = computed(() => route.meta.description || 'Ringkasan dan pemantauan sistem informasi tata ruang.')
+const visibleNavGroups = computed(() => navGroups.map(group => ({ ...group, items: group.items.filter(item => (!item.permission && !item.permissionAll) || (item.permissionAll ? auth.canAll(item.permissionAll) : (Array.isArray(item.permission) ? auth.canAny(item.permission) : auth.can(item.permission)))) })).filter(group => group.items.length))
+const displayName = computed(() => auth.user?.profile?.full_name || auth.user?.username || 'Pengguna')
+const displayRole = computed(() => auth.roles.map(role => role.name || role.slug).join(', ') || 'Pengguna')
+const initials = computed(() => displayName.value.split(' ').slice(0,2).map(part => part[0]).join('').toUpperCase())
 function navigate(to) { mobileOpen.value = false; router.push(to) }
-function signOut() { router.push('/login') }
+async function signOut() { try { await auth.logout() } finally { router.replace('/login') } }
 </script>
 <template>
   <div class="admin-shell" :class="{ 'admin-shell--collapsed': collapsed }">
@@ -53,7 +59,7 @@ function signOut() { router.push('/login') }
       </div>
       <div class="admin-sidebar__agency" v-if="!collapsed"><span class="admin-agency-dot"></span><span><strong>PEMERINTAH KABUPATEN</strong><small>KUTAI BARAT</small></span></div>
       <nav class="admin-nav" aria-label="Navigasi admin">
-        <section v-for="group in navGroups" :key="group.label" class="admin-nav-group">
+        <section v-for="group in visibleNavGroups" :key="group.label" class="admin-nav-group">
           <p v-if="!collapsed" class="admin-nav-heading">{{ group.label }}</p>
           <RouterLink v-for="item in group.items" :key="item.name" :to="item.to" class="admin-nav-link" :class="{ 'is-active': route.name === item.name }" :title="collapsed ? item.label : undefined" @click="mobileOpen = false">
             <component :is="item.icon" :size="18" :stroke-width="1.8"/><span v-if="!collapsed">{{ item.label }}</span><span v-if="!collapsed && item.name === 'admin.users'" class="admin-nav-count">12</span>
@@ -68,9 +74,9 @@ function signOut() { router.push('/login') }
     <div class="admin-main">
       <header class="admin-topbar">
         <div class="admin-topbar__left"><button class="admin-mobile-menu" aria-label="Buka menu" @click="mobileOpen = true"><Menu :size="20"/></button><div class="admin-breadcrumb"><span>SIMTARU</span><ChevronRight :size="13"/><strong>{{ pageTitle }}</strong></div></div>
-        <div class="admin-topbar__right"><div class="admin-search"><Search :size="16"/><input placeholder="Cari menu atau data..." aria-label="Cari menu atau data"/><kbd>⌘ K</kbd></div><button class="admin-icon-btn" aria-label="Notifikasi"><Bell :size="18"/><i></i></button><div class="admin-user-menu"><span class="admin-avatar">AD</span><span class="admin-user-copy"><strong>Administrator</strong><small>Super Admin</small></span><ChevronDown :size="14"/></div><button class="admin-logout" title="Keluar" @click="signOut"><LogOut :size="17"/></button></div>
+        <div class="admin-topbar__right"><div class="admin-search"><Search :size="16"/><input placeholder="Cari menu atau data..." aria-label="Cari menu atau data"/><kbd>⌘ K</kbd></div><button class="admin-icon-btn" aria-label="Notifikasi"><Bell :size="18"/><i></i></button><div class="admin-user-menu"><span class="admin-avatar">{{ initials }}</span><span class="admin-user-copy"><strong>{{ displayName }}</strong><small>{{ displayRole }}</small></span><ChevronDown :size="14"/></div><button class="admin-logout" title="Keluar" @click="signOut"><LogOut :size="17"/></button></div>
       </header>
-      <main class="admin-content"><div class="admin-page-heading"><div><p class="admin-eyebrow">SISTEM INFORMASI TATA RUANG · KUTAI BARAT</p><h1>{{ pageTitle }}</h1><p>{{ pageDescription }}</p></div><div class="admin-page-heading__meta"><span class="admin-live-dot"></span> Sistem simulasi <span class="admin-date">9 Desember 2026</span></div></div><RouterView/></main>
+      <main class="admin-content"><div class="admin-page-heading"><div><p class="admin-eyebrow">SISTEM INFORMASI TATA RUANG · KUTAI BARAT</p><h1>{{ pageTitle }}</h1><p>{{ pageDescription }}</p></div><div class="admin-page-heading__meta"><span class="admin-live-dot"></span> Sesi API aktif <span class="admin-date">SIMTARU</span></div></div><RouterView/></main>
       <footer class="admin-footer"><span>© 2026 Pemerintah Kabupaten Kutai Barat</span><span>SIMTARU <b>v1.0</b> · Panel Administrasi</span></footer>
     </div>
   </div>

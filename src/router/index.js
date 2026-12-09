@@ -17,21 +17,24 @@ import AdminWorkspace from '../pages/admin/AdminWorkspace.vue'
 import PublicDocuments from '../pages/PublicDocuments.vue'
 import ThematicData from '../pages/admin/ThematicData.vue'
 import PermissionManagement from '../pages/admin/PermissionManagement.vue'
+import AdminUsers from '../pages/admin/AdminUsers.vue'
 import PublicProfile from '../pages/PublicProfile.vue'
+import MyAccountProfile from '../pages/account/MyAccountProfile.vue'
 import PublicRegions from '../pages/PublicRegions.vue'
+import { useAuthStore } from '../stores/auth'
 
 const adminModules = [
 
-  { path: 'data-tematik', name: 'admin.thematic', component: ThematicData, meta: { title: 'Data Tematik', description: 'Kelola katalog data tematik pendukung informasi tata ruang.' } },
-  { path: 'layers', name: 'admin.layers', component: BackendFeatureManagement, meta: { title: 'Peta & Layer', description: 'Kelola metadata layer, field atribut, statistik, dan konfigurasi gaya visual.' } },
-  { path: 'wilayah', name: 'admin.regions', component: AdminWorkspace, meta: { title: 'Wilayah Administrasi', description: 'Kelola hierarki provinsi, kabupaten, kecamatan, dan kampung/kelurahan.', workspace: 'regions' } },
+  { path: 'data-tematik', name: 'admin.thematic', component: ThematicData, meta: { title: 'Data Tematik', description: 'Kelola katalog data tematik pendukung informasi tata ruang.', permission: 'gis.datasets.view' } },
+  { path: 'layers', name: 'admin.layers', component: BackendFeatureManagement, meta: { title: 'Peta & Layer', description: 'Kelola metadata layer, field atribut, statistik, dan konfigurasi gaya visual.', permission: 'gis.layers.view' } },
+  { path: 'wilayah', name: 'admin.regions', component: AdminWorkspace, meta: { title: 'Wilayah Administrasi', description: 'Kelola hierarki provinsi, kabupaten, kecamatan, dan kampung/kelurahan.', workspace: 'regions', permission: 'regions.view' } },
 
-  { path: 'pengguna', name: 'admin.users', component: AdminWorkspace, meta: { title: 'Pengguna', description: 'Kelola akun dan status pengguna SIMTARU.', workspace: 'users' } },
-  { path: 'hak-akses', name: 'admin.permissions', component: PermissionManagement, meta: { title: 'Role & Hak Akses', description: 'Atur matriks izin pengguna berdasarkan role dan modul.' } },
+  { path: 'pengguna', name: 'admin.users', component: AdminUsers, meta: { title: 'Pengguna', description: 'Kelola akun dan status pengguna SIMTARU.', workspace: 'users', permission: 'users.view' } },
+  { path: 'hak-akses', name: 'admin.permissions', component: PermissionManagement, meta: { title: 'Role & Hak Akses', description: 'Atur matriks izin pengguna berdasarkan role dan modul.', permissionAll: ['roles.view', 'permissions.view'] } },
 
-  { path: 'laporan', name: 'admin.reports', component: AdminWorkspace, meta: { title: 'Laporan', description: 'Pantau rekapitulasi data dan aktivitas pengelolaan SIMTARU.', workspace: 'reports' } },
-  { path: 'audit-log', name: 'admin.audit', component: AdminWorkspace, meta: { title: 'Audit Log', description: 'Telusuri riwayat aktivitas pengguna dan perubahan data sistem.', workspace: 'audit' } },
-  { path: 'pengaturan', name: 'admin.settings', component: AdminWorkspace, meta: { title: 'Pengaturan Sistem', description: 'Atur konfigurasi umum dan preferensi administrasi SIMTARU.', workspace: 'settings' } },
+  { path: 'laporan', name: 'admin.reports', component: AdminWorkspace, meta: { title: 'Laporan', description: 'Pantau rekapitulasi data dan aktivitas pengelolaan SIMTARU.', workspace: 'reports', permission: 'reports.view' } },
+  { path: 'audit-log', name: 'admin.audit', component: AdminWorkspace, meta: { title: 'Audit Log', description: 'Telusuri riwayat aktivitas pengguna dan perubahan data sistem.', workspace: 'audit', permission: 'audit.view' } },
+  { path: 'pengaturan', name: 'admin.settings', component: AdminWorkspace, meta: { title: 'Pengaturan Sistem', description: 'Atur konfigurasi umum dan preferensi administrasi SIMTARU.', workspace: 'settings', permission: 'settings.view' } },
 ]
 
 const router = createRouter({
@@ -46,18 +49,19 @@ const router = createRouter({
     { path: '/foundation-preview', name: 'foundation.preview', component: FoundationPreview },
     { path: '/login', name: 'auth.login', component: Login, meta: { layout: 'auth', guestOnly: true } },
     { path: '/register', name: 'auth.register', component: Register, meta: { layout: 'auth', guestOnly: true } },
+    { path: '/akun/profil', name: 'account.profile', component: MyAccountProfile, meta: { layout: 'public', requiresAuth: true } },
     {
-      path: '/admin', component: AdminLayout, meta: { layout: 'admin' },
+      path: '/admin', component: AdminLayout, meta: { layout: 'admin', requiresAuth: true, adminOnly: true },
       children: [
         { path: '', redirect: { name: 'admin.dashboard' } },
-        { path: 'dashboard', name: 'admin.dashboard', component: AdminDashboard, meta: { title: 'Dashboard', description: 'Ringkasan dan pemantauan sistem informasi tata ruang.' } },
-        { path: 'data-spasial', name: 'admin.spatial', component: DataManagement, meta: { title: 'Data Spasial', description: 'Kelola dataset geospasial, metadata, dan pembaruan informasi spasial.', dataModule: 'spatial' } },
-        { path: 'berita', name: 'admin.news', component: DataManagement, meta: { title: 'News', description: 'Kelola berita, informasi kegiatan, dan publikasi SIMTARU.', dataModule: 'news' } },
-        { path: 'dokumen', name: 'admin.documents', component: DataManagement, meta: { title: 'Document', description: 'Kelola dokumen tata ruang, status publikasi, dan verifikasi berkas.', dataModule: 'documents' } },
-        { path: 'kategori', name: 'admin.categories', component: DataManagement, meta: { title: 'Category', description: 'Kelola klasifikasi untuk data spasial, berita, dokumen, dan layanan.', dataModule: 'categories' } },
-        { path: 'pengaduan', name: 'admin.complaints', component: DataManagement, meta: { title: 'Complaint', description: 'Tinjau laporan masyarakat, verifikasi informasi, dan pantau tindak lanjut.', dataModule: 'complaints' } },
-        { path: 'rtrw', name: 'admin.rtrw', component: SpatialPlanManagement, meta: { title: 'RTRW', description: 'Kelola dokumen, struktur ruang, pola ruang, dan kawasan strategis Kabupaten Kutai Barat.', planType: 'rtrw' } },
-        { path: 'rdtr', name: 'admin.rdtr', component: SpatialPlanManagement, meta: { title: 'RDTR', description: 'Kelola wilayah perencanaan, blok, zona, subzona, dan ketentuan pemanfaatan ruang.', planType: 'rdtr' } },
+        { path: 'dashboard', name: 'admin.dashboard', component: AdminDashboard, meta: { title: 'Dashboard', description: 'Ringkasan dan pemantauan sistem informasi tata ruang.', requiresAuth: true } },
+        { path: 'data-spasial', name: 'admin.spatial', component: DataManagement, meta: { title: 'Data Spasial', description: 'Kelola dataset geospasial, metadata, dan pembaruan informasi spasial.', dataModule: 'spatial', permission: 'gis.datasets.view' } },
+        { path: 'berita', name: 'admin.news', component: DataManagement, meta: { title: 'News', description: 'Kelola berita, informasi kegiatan, dan publikasi SIMTARU.', dataModule: 'news', permission: 'news.view' } },
+        { path: 'dokumen', name: 'admin.documents', component: DataManagement, meta: { title: 'Document', description: 'Kelola dokumen tata ruang, status publikasi, dan verifikasi berkas.', dataModule: 'documents', permission: 'documents.view' } },
+        { path: 'kategori', name: 'admin.categories', component: DataManagement, meta: { title: 'Category', description: 'Kelola klasifikasi untuk data spasial, berita, dokumen, dan layanan.', dataModule: 'categories', permission: 'news-categories.view' } },
+        { path: 'pengaduan', name: 'admin.complaints', component: DataManagement, meta: { title: 'Complaint', description: 'Tinjau laporan masyarakat, verifikasi informasi, dan pantau tindak lanjut.', dataModule: 'complaints', permission: 'complaints.view' } },
+        { path: 'rtrw', name: 'admin.rtrw', component: SpatialPlanManagement, meta: { title: 'RTRW', description: 'Kelola dokumen, struktur ruang, pola ruang, dan kawasan strategis Kabupaten Kutai Barat.', planType: 'rtrw', permission: 'gis.layers.view' } },
+        { path: 'rdtr', name: 'admin.rdtr', component: SpatialPlanManagement, meta: { title: 'RDTR', description: 'Kelola wilayah perencanaan, blok, zona, subzona, dan ketentuan pemanfaatan ruang.', planType: 'rdtr', permission: 'gis.layers.view' } },
         ...adminModules.map((module) => ({ path: module.path, name: module.name, component: module.component || AdminModulePlaceholder, meta: module.meta || { title: module.title, description: module.description } })),
       ],
     },
@@ -68,6 +72,30 @@ const router = createRouter({
     ...['dokumen','wilayah','profil'].map((path) => ({ path: `/${path}`, name: `public.${path}`, component: path === 'dokumen' ? PublicDocuments : path === 'wilayah' ? PublicRegions : PublicProfile, meta: { layout: 'public' } })),
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],
+})
+
+router.beforeEach(async (to) => {
+  const auth = useAuthStore()
+  if (auth.isAuthenticated && !auth.initialized) {
+    try { await auth.ensureIdentity() } catch { auth.clearSession() }
+  }
+  if (to.matched.some(record => record.meta.requiresAuth) && !auth.isAuthenticated) {
+    return { name: 'auth.login', query: { redirect: to.fullPath } }
+  }
+  if (to.meta.adminOnly && auth.isAuthenticated && !auth.roleSlugs.some(role => ['super-admin', 'admin', 'operator'].includes(role))) return { name: 'public.home', query: { denied: '1' } }
+  if (to.meta.guestOnly && auth.isAuthenticated) {
+    return auth.hasRole('public')
+      ? { name: 'public.home' }
+      : { name: 'admin.dashboard' }
+  }
+  const requiredAll = to.meta.permissionAll
+  if (requiredAll && auth.isAuthenticated && !auth.canAll(requiredAll)) return { name: 'admin.dashboard', query: { denied: '1' } }
+  const required = to.meta.permission
+  if (required && auth.isAuthenticated) {
+    const allowed = Array.isArray(required) ? auth.canAny(required) : auth.can(required)
+    if (!allowed) return { name: 'admin.dashboard', query: { denied: '1' } }
+  }
+  return true
 })
 
 export default router

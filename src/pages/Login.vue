@@ -1,20 +1,21 @@
 <script setup>
-import { computed, ref } from 'vue'
-import { useRouter, RouterLink } from 'vue-router'
+import { ref } from 'vue'
+import { useRouter, useRoute, RouterLink } from 'vue-router'
 import { Layers3, Eye, EyeOff, ArrowLeft, ArrowRight, ShieldCheck, LockKeyhole, UserRound, Sparkles } from 'lucide-vue-next'
 import AuthFeedback from '../components/common/AuthFeedback.vue'
 import { useLoadingStore } from '../stores/loading'
+import { useAuthStore } from '../stores/auth'
+import { apiMessage } from '../services/api'
 
 const router = useRouter()
+const route = useRoute()
+const auth = useAuthStore()
 const loadingStore = useLoadingStore()
 const form = ref({ identity: '', password: '', remember: true })
 const showPassword = ref(false)
 const loading = ref(false)
 const errors = ref({})
 const feedback = ref({ open: false, type: 'error', title: '', message: '' })
-const demoIdentity = 'admin'
-const demoPassword = 'Simtaru123!'
-
 function validate() {
   const next = {}
   if (!form.value.identity.trim()) next.identity = 'Username wajib diisi.'
@@ -27,12 +28,10 @@ async function submit() {
   loading.value = true
   loadingStore.setManualLoading(true)
   try {
-    await new Promise(resolve => window.setTimeout(resolve, 1250))
-    if (form.value.identity.trim().toLowerCase() !== demoIdentity || form.value.password !== demoPassword) {
-      feedback.value = { open: true, type: 'error', title: 'Login belum berhasil', message: 'Username atau password yang Anda masukkan tidak sesuai. Periksa kembali data akun Anda atau gunakan akun demo yang tersedia.' }
-      return
-    }
-    feedback.value = { open: true, type: 'success', title: 'Berhasil masuk!', message: 'Selamat datang di SIMTARU. Autentikasi ini masih berupa simulasi frontend.' }
+    await auth.login({ username: form.value.identity.trim(), password: form.value.password, remember: form.value.remember })
+    feedback.value = { open: true, type: 'success', title: 'Berhasil masuk!', message: `Selamat datang, ${auth.user?.profile?.full_name || auth.user?.username || 'Pengguna SIMTARU'}.` }
+  } catch (error) {
+    feedback.value = { open: true, type: 'error', title: 'Login belum berhasil', message: apiMessage(error, 'Periksa username dan password Anda.') }
   } finally {
     loading.value = false
     loadingStore.setManualLoading(false)
@@ -40,7 +39,10 @@ async function submit() {
 }
 function closeFeedback() {
   feedback.value.open = false
-  if (feedback.value.type === 'success') router.push('/admin/dashboard')
+  if (feedback.value.type === 'success') {
+    const isPublic = auth.hasRole('public')
+    router.replace(route.query.redirect || (isPublic ? '/' : '/admin/dashboard'))
+  }
 }
 </script>
 <template>
@@ -68,7 +70,7 @@ function closeFeedback() {
         <label class="auth-check"><input v-model="form.remember" type="checkbox"/><span class="auth-checkmark"></span> Ingat saya</label>
         <button class="auth-btn auth-btn--primary auth-submit" type="submit" :disabled="loading"><span v-if="loading" class="auth-spinner"></span>{{ loading ? 'Memverifikasi...' : 'Masuk ke SIMTARU' }}<ArrowRight v-if="!loading" :size="17"/></button>
       </form>
-      <div class="auth-demo"><div><Sparkles :size="16"/><strong>Mode demonstrasi</strong></div><p>Gunakan akun demo berikut untuk mencoba alur login:</p><button type="button" @click="form.identity = demoIdentity; form.password = demoPassword; errors.identity = ''; errors.password = ''"><span>{{ demoIdentity }}</span><span>Isi akun demo <ArrowRight :size="13"/></span></button><small>Password: <b>{{ demoPassword }}</b></small></div>
+      <div class="auth-demo"><div><ShieldCheck :size="16"/><strong>Autentikasi SIMTARU</strong></div><p>Masuk menggunakan username dan password yang telah didaftarkan pada server SIMTARU.</p></div>
       <p class="auth-legal">Dengan masuk, Anda menyetujui <a href="#ketentuan">Ketentuan Layanan</a> dan <a href="#privasi">Kebijakan Privasi</a> SIMTARU.</p>
     </div>
     <div class="auth-panel__bottom">© 2026 Pemerintah Kabupaten Kutai Barat <span>•</span> SIMTARU v1.0</div>
