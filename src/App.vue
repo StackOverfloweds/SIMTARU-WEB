@@ -11,7 +11,8 @@ const route = useRoute()
 const loadingStore = useLoadingStore()
 const showSplash = ref(true)
 const splashProgress = ref(0)
-const showPublicChrome = computed(() => route.meta.layout === 'public')
+const showPublicChrome = computed(() => ['public', 'webgis'].includes(route.meta.layout))
+const showPublicFooter = computed(() => route.meta.layout === 'public')
 const showRouteLoader = ref(false)
 let routeLoaderTimer = null
 
@@ -20,7 +21,12 @@ const routeLoaderLabel = computed(() => {
     'auth.login': 'Menyiapkan halaman masuk...',
     'auth.register': 'Menyiapkan halaman pendaftaran...',
     'public.home': 'Kembali ke beranda...',
+    'public.webgis': 'Menyiapkan peta interaktif...',
     'dashboard.preview': 'Menyiapkan dashboard...',
+    'admin.dashboard': 'Menyiapkan dashboard administrasi...',
+    'admin.spatial': 'Menyiapkan data spasial...',
+    'admin.rtrw': 'Menyiapkan modul RTRW...',
+    'admin.rdtr': 'Menyiapkan modul RDTR...',
   }
   return labels[route.name] || 'Menyiapkan halaman...'
 })
@@ -70,7 +76,7 @@ onMounted(async () => {
       <component :is="Component" :key="viewRoute.fullPath" />
     </Transition>
   </RouterView>
-  <PublicFooter v-if="showPublicChrome"/>
+  <PublicFooter v-if="showPublicFooter"/>
 
   <Transition name="route-loader">
     <div v-if="showRouteLoader" class="route-transition-loader" role="status" aria-live="polite" aria-label="Memuat halaman">
@@ -92,6 +98,8 @@ onMounted(async () => {
 <style>
 @import './assets/styles/public.css';
 @import './assets/styles/auth.css';
+@import './assets/styles/admin.css';
+@import './assets/styles/webgis.css';
 #app > .min-h-screen { padding-top: 0 !important; }
 .splash-screen{position:fixed;inset:0;z-index:3000;display:grid;place-items:center;overflow:hidden;background:radial-gradient(circle at 50% 38%,#244B88 0%,#17366B 45%,#10264B 100%);color:#fff}
 .splash-content{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;text-align:center;padding:24px}
