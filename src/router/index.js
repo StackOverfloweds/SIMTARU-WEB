@@ -29,11 +29,11 @@ const adminModules = [
   { path: 'layers', name: 'admin.layers', component: BackendFeatureManagement, meta: { title: 'Peta & Layer', description: 'Kelola metadata layer, field atribut, statistik, dan konfigurasi gaya visual.', permission: 'gis.layers.view' } },
   { path: 'wilayah', name: 'admin.regions', component: AdminWorkspace, meta: { title: 'Wilayah Administrasi', description: 'Kelola hierarki provinsi, kabupaten, kecamatan, dan kampung/kelurahan.', workspace: 'regions', permission: 'regions.view' } },
 
-  { path: 'pengguna', name: 'admin.users', component: AdminUsers, meta: { title: 'Pengguna', description: 'Kelola akun dan status pengguna SIMTARU.', workspace: 'users', permission: 'users.view' } },
-  { path: 'hak-akses', name: 'admin.permissions', component: PermissionManagement, meta: { title: 'Role & Hak Akses', description: 'Atur matriks izin pengguna berdasarkan role dan modul.', permissionAll: ['roles.view', 'permissions.view'] } },
+  { path: 'pengguna', name: 'admin.users', component: AdminUsers, meta: { title: 'Pengguna', description: 'Kelola akun dan status pengguna SIMTARU.', workspace: 'users', superAdminOnly: true, permission: 'users.view' } },
+  { path: 'hak-akses', name: 'admin.permissions', component: PermissionManagement, meta: { title: 'Role & Hak Akses', description: 'Atur matriks izin pengguna berdasarkan role dan modul.', superAdminOnly: true, permissionAll: ['roles.view', 'permissions.view'] } },
 
   { path: 'laporan', name: 'admin.reports', component: AdminWorkspace, meta: { title: 'Laporan', description: 'Pantau rekapitulasi data dan aktivitas pengelolaan SIMTARU.', workspace: 'reports', permission: 'reports.view' } },
-  { path: 'audit-log', name: 'admin.audit', component: AdminWorkspace, meta: { title: 'Audit Log', description: 'Telusuri riwayat aktivitas pengguna dan perubahan data sistem.', workspace: 'audit', permission: 'audit.view' } },
+  { path: 'audit-log', name: 'admin.audit', component: AdminWorkspace, meta: { title: 'Audit Log', description: 'Telusuri riwayat aktivitas pengguna dan perubahan data sistem.', workspace: 'audit', superAdminOnly: true } },
   { path: 'pengaturan', name: 'admin.settings', component: AdminWorkspace, meta: { title: 'Pengaturan Sistem', description: 'Atur konfigurasi umum dan preferensi administrasi SIMTARU.', workspace: 'settings', permission: 'settings.view' } },
 ]
 
@@ -53,7 +53,7 @@ const router = createRouter({
     {
       path: '/admin', component: AdminLayout, meta: { layout: 'admin', requiresAuth: true, adminOnly: true },
       children: [
-        { path: '', redirect: { name: 'admin.dashboard' } },
+        { path: '', redirect: () => ({ name: 'admin.users' }) },
         { path: 'dashboard', name: 'admin.dashboard', component: AdminDashboard, meta: { title: 'Dashboard', description: 'Ringkasan dan pemantauan sistem informasi tata ruang.', requiresAuth: true } },
         { path: 'data-spasial', name: 'admin.spatial', component: DataManagement, meta: { title: 'Data Spasial', description: 'Kelola dataset geospasial, metadata, dan pembaruan informasi spasial.', dataModule: 'spatial', permission: 'gis.datasets.view' } },
         { path: 'berita', name: 'admin.news', component: DataManagement, meta: { title: 'News', description: 'Kelola berita, informasi kegiatan, dan publikasi SIMTARU.', dataModule: 'news', permission: 'news.view' } },
@@ -83,17 +83,20 @@ router.beforeEach(async (to) => {
     return { name: 'auth.login', query: { redirect: to.fullPath } }
   }
   if (to.meta.adminOnly && auth.isAuthenticated && !auth.roleSlugs.some(role => ['super-admin', 'admin', 'operator'].includes(role))) return { name: 'public.home', query: { denied: '1' } }
+  const superAdminAllowedRoutes = ['admin.users', 'admin.permissions', 'admin.audit']
+  if (auth.isSuperAdmin && to.matched.some(record => record.meta.adminOnly) && !superAdminAllowedRoutes.includes(to.name)) return { name: 'admin.users' }
+  if (to.meta.superAdminOnly && auth.isAuthenticated && !auth.isSuperAdmin) return { name: 'admin.dashboard', query: { denied: 'super-admin' } }
   if (to.meta.guestOnly && auth.isAuthenticated) {
     return auth.hasRole('public')
       ? { name: 'public.home' }
-      : { name: 'admin.dashboard' }
+      : auth.isSuperAdmin ? { name: 'admin.users' } : { name: 'admin.dashboard' }
   }
   const requiredAll = to.meta.permissionAll
-  if (requiredAll && auth.isAuthenticated && !auth.canAll(requiredAll)) return { name: 'admin.dashboard', query: { denied: '1' } }
+  if (requiredAll && auth.isAuthenticated && !auth.canAll(requiredAll)) return { name: auth.isSuperAdmin ? 'admin.users' : 'admin.dashboard', query: { denied: '1' } }
   const required = to.meta.permission
   if (required && auth.isAuthenticated) {
     const allowed = Array.isArray(required) ? auth.canAny(required) : auth.can(required)
-    if (!allowed) return { name: 'admin.dashboard', query: { denied: '1' } }
+    if (!allowed) return { name: auth.isSuperAdmin ? 'admin.users' : 'admin.dashboard', query: { denied: '1' } }
   }
   return true
 })

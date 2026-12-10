@@ -16,7 +16,7 @@ const notice = ref('')
 const modal = ref('')
 const selectedUser = ref(null)
 const selectedRoleIds = ref([])
-const form = ref({ username: '', email: '', password: '', password_confirmation: '', full_name: '', phone: '', address: '', role_ids: [] })
+const form = ref({ username: '', email: '', password: '', password_confirmation: '', full_name: '', phone: '', address: '', role_ids: [], is_active: true })
 const canCreate = computed(() => auth.can('users.create'))
 const canAssignRoles = computed(() => auth.can('users.roles.manage'))
 const filteredUsers = computed(() => users.value.filter(user => `${user.username} ${user.email} ${user.profile?.full_name || ''}`.toLowerCase().includes(query.value.toLowerCase())))
@@ -25,21 +25,43 @@ async function loadUsers() {
   loading.value = true; error.value = ''; notice.value = ''
   try {
     const requests = [simtaruApi.users.list({ search: query.value, per_page: 100 })]
-    if (canAssignRoles.value) requests.push(simtaruApi.users.assignableRoles())
+    if (canAssignRoles.value) requests.push(simtaruApi.roles.list({ per_page: 100 }))
     const [usersResponse, rolesResponse] = await Promise.all(requests)
     const payload = unwrap(usersResponse)
-    users.value = Array.isArray(payload) ? payload : payload?.data || []
-    assignableRoles.value = rolesResponse ? (unwrap(rolesResponse) || []) : []
+    const userRows = Array.isArray(payload) ? payload : (Array.isArray(payload?.data) ? payload.data : [])
+    users.value = userRows.filter(user => user && typeof user === 'object' && user.id != null)
+      .map(user => ({ ...user, roles: Array.isArray(user.roles) ? user.roles.filter(role => role && role.id != null) : [] }))
+    const rolePayload = rolesResponse ? unwrap(rolesResponse) : []
+    const roleRows = Array.isArray(rolePayload) ? rolePayload : (Array.isArray(rolePayload?.data) ? rolePayload.data : [])
+    assignableRoles.value = roleRows.filter(role => role && typeof role === 'object' && role.id != null)
   } catch (err) { error.value = apiMessage(err, 'Data pengguna gagal dimuat.') }
   finally { loading.value = false }
 }
 function openCreate() {
-  form.value = { username: '', email: '', password: '', password_confirmation: '', full_name: '', phone: '', address: '', role_ids: [] }
+  form.value = { username: '', email: '', password: '', password_confirmation: '', full_name: '', phone: '', address: '', role_ids: [], is_active: true }
   modal.value = 'create'
+}
+
+function openEdit(user) {
+  selectedUser.value = user
+  form.value = { username: user.username || '', email: user.email || '', password: '', password_confirmation: '', full_name: user.profile?.full_name || '', phone: user.profile?.phone || '', address: user.profile?.address || '', is_active: !!user.is_active }
+  modal.value = 'edit'
+}
+async function updateUser() {
+  if (!selectedUser.value) return
+  saving.value = true; error.value = ''; notice.value = ''
+  try {
+    const payload = { username: form.value.username, email: form.value.email, is_active: form.value.is_active, profile: { full_name: form.value.full_name, phone: form.value.phone, address: form.value.address } }
+    if (form.value.password) { payload.password = form.value.password; payload.password_confirmation = form.value.password_confirmation }
+    if (selectedUser.value?.id == null) throw new Error('ID pengguna tidak ditemukan. Muat ulang daftar pengguna lalu coba kembali.')
+    await simtaruApi.users.update(selectedUser.value.id, payload)
+    modal.value = ''; notice.value = 'Data pengguna berhasil diperbarui.'; await loadUsers()
+  } catch (err) { error.value = apiMessage(err, 'Data pengguna gagal diperbarui.') }
+  finally { saving.value = false }
 }
 function openRoles(user) {
   selectedUser.value = user
-  selectedRoleIds.value = (user.roles || []).map(role => role.id).filter(id => assignableRoles.value.some(role => role.id === id))
+  selectedRoleIds.value = (Array.isArray(user?.roles) ? user.roles : []).filter(role => role && role.id != null).map(role => role.id).filter(id => assignableRoles.value.some(role => role?.id === id))
   modal.value = 'roles'
 }
 function toggleRole(id, checked) {
@@ -60,6 +82,7 @@ async function saveRoles() {
   if (!selectedUser.value) return
   saving.value = true; error.value = ''; notice.value = ''
   try {
+    if (selectedUser.value?.id == null) throw new Error('ID pengguna tidak ditemukan. Muat ulang daftar pengguna lalu coba kembali.')
     await simtaruApi.users.syncRoles(selectedUser.value.id, selectedRoleIds.value)
     modal.value = ''; notice.value = 'Role pengguna berhasil diperbarui.'; await loadUsers()
   } catch (err) { error.value = apiMessage(err, 'Role pengguna gagal diperbarui.') }
@@ -68,7 +91,7 @@ async function saveRoles() {
 async function removeUser(user) {
   if (!window.confirm(`Hapus akun ${user.username}? Tindakan ini tidak dapat dibatalkan.`)) return
   error.value = ''; notice.value = ''
-  try { await simtaruApi.users.remove(user.id); notice.value = 'Pengguna berhasil dihapus.'; await loadUsers() }
+  try { if (user?.id == null) throw new Error('ID pengguna tidak ditemukan.'); await simtaruApi.users.remove(user.id); notice.value = 'Pengguna berhasil dihapus.'; await loadUsers() }
   catch (err) { error.value = apiMessage(err, 'Pengguna gagal dihapus.') }
 }
 onMounted(loadUsers)
@@ -80,10 +103,11 @@ onMounted(loadUsers)
     <div v-if="error" class="users-alert users-alert--error"><AlertCircle :size="16"/>{{ error }}</div>
     <div v-if="notice" class="users-alert users-alert--success"><CheckCircle2 :size="16"/>{{ notice }}</div>
     <div class="users-toolbar"><label><Search :size="16"/><input v-model="query" placeholder="Cari username, nama, atau email..." @keyup.enter="loadUsers"></label><div><button class="users-light" @click="loadUsers" :disabled="loading"><RefreshCw :size="14"/> Muat ulang</button><button v-if="canCreate" class="users-primary" @click="openCreate"><Plus :size="15"/> Tambah pengguna</button></div></div>
-    <div class="users-table"><table><thead><tr><th>PENGGUNA</th><th>EMAIL</th><th>ROLE</th><th>STATUS</th><th>AKSI</th></tr></thead><tbody><tr v-for="user in filteredUsers" :key="user.id"><td><b>{{ user.profile?.full_name || user.username }}</b><small>@{{ user.username }}</small></td><td>{{ user.email }}</td><td><span v-for="role in user.roles || []" :key="role.id" class="users-role">{{ role.name }}</span></td><td><span class="users-status" :class="user.is_active ? 'is-active' : 'is-inactive'">{{ user.is_active ? 'Aktif' : 'Nonaktif' }}</span></td><td><div class="users-actions"><button v-if="canAssignRoles" title="Atur role" @click="openRoles(user)"><ShieldCheck :size="15"/></button><button v-if="auth.can('users.delete')" title="Hapus pengguna" @click="removeUser(user)"><Trash2 :size="15"/></button></div></td></tr><tr v-if="!loading && !filteredUsers.length"><td colspan="5" class="users-empty">{{ query ? 'Tidak ada pengguna yang cocok.' : 'Belum ada data pengguna.' }}</td></tr><tr v-if="loading"><td colspan="5" class="users-empty">Memuat data pengguna...</td></tr></tbody></table></div>
+    <div class="users-table"><table><thead><tr><th>PENGGUNA</th><th>EMAIL</th><th>ROLE</th><th>STATUS</th><th>AKSI</th></tr></thead><tbody><tr v-for="user in filteredUsers" :key="user.id"><td><b>{{ user.profile?.full_name || user.username }}</b><small>@{{ user.username }}</small></td><td>{{ user.email }}</td><td><span v-for="role in user.roles || []" :key="role.id" class="users-role">{{ role.name }}</span></td><td><span class="users-status" :class="user.is_active ? 'is-active' : 'is-inactive'">{{ user.is_active ? 'Aktif' : 'Nonaktif' }}</span></td><td><div class="users-actions"><button v-if="auth.can('users.update')" title="Ubah pengguna" @click="openEdit(user)"><Pencil :size="15"/></button><button v-if="canAssignRoles" title="Atur role" @click="openRoles(user)"><ShieldCheck :size="15"/></button><button v-if="auth.can('users.delete')" title="Hapus pengguna" @click="removeUser(user)"><Trash2 :size="15"/></button></div></td></tr><tr v-if="!loading && !filteredUsers.length"><td colspan="5" class="users-empty">{{ query ? 'Tidak ada pengguna yang cocok.' : 'Belum ada data pengguna.' }}</td></tr><tr v-if="loading"><td colspan="5" class="users-empty">Memuat data pengguna...</td></tr></tbody></table></div>
     <p class="users-note">Pengaturan role hanya menampilkan role yang boleh ditetapkan oleh akun aktif. Backend tetap mencegah admin menetapkan role super-admin.</p>
 
     <div v-if="modal" class="users-overlay" @click.self="modal = ''"><form v-if="modal === 'create'" class="users-modal" @submit.prevent="saveUser"><header><div><b>Tambah pengguna</b><small>Buat akun pengelola SIMTARU.</small></div><button type="button" @click="modal = ''"><X :size="18"/></button></header><div class="users-form-grid"><label>Nama lengkap<input v-model="form.full_name" required/></label><label>Username<input v-model="form.username" required/></label><label>Email<input v-model="form.email" type="email" required/></label><label>Nomor telepon<input v-model="form.phone"/></label><label>Password<input v-model="form.password" type="password" minlength="10" required/></label><label>Konfirmasi password<input v-model="form.password_confirmation" type="password" minlength="10" required/></label></div><label class="users-full">Alamat<textarea v-model="form.address" rows="2"/></label><div v-if="canAssignRoles" class="users-role-select"><b>Role awal</b><label v-for="role in assignableRoles" :key="role.id"><input v-model="form.role_ids" type="checkbox" :value="role.id"/> {{ role.name }}</label></div><footer><button type="button" class="users-light" @click="modal = ''">Batal</button><button class="users-primary" :disabled="saving"><Save :size="14"/> {{ saving ? 'Menyimpan...' : 'Simpan pengguna' }}</button></footer></form>
+      <form v-else-if="modal === 'edit'" class="users-modal" @submit.prevent="updateUser"><header><div><b>Ubah pengguna</b><small>{{ selectedUser?.username }}</small></div><button type="button" @click="modal = ''"><X :size="18"/></button></header><div class="users-form-grid"><label>Nama lengkap<input v-model="form.full_name"/></label><label>Username<input v-model="form.username" required/></label><label>Email<input v-model="form.email" type="email" required/></label><label>Nomor telepon<input v-model="form.phone"/></label><label>Password baru (opsional)<input v-model="form.password" type="password" minlength="10"/></label><label>Konfirmasi password<input v-model="form.password_confirmation" type="password" minlength="10"/></label></div><label class="users-full">Alamat<textarea v-model="form.address" rows="2"/></label><label class="users-full"><input v-model="form.is_active" type="checkbox"/> Akun aktif</label><footer><button type="button" class="users-light" @click="modal = ''">Batal</button><button class="users-primary" :disabled="saving"><Save :size="14"/> {{ saving ? 'Menyimpan...' : 'Simpan perubahan' }}</button></footer></form>
       <form v-else class="users-modal" @submit.prevent="saveRoles"><header><div><b>Atur role pengguna</b><small>{{ selectedUser?.username }}</small></div><button type="button" @click="modal = ''"><X :size="18"/></button></header><div class="users-role-select"><label v-for="role in assignableRoles" :key="role.id"><input type="checkbox" :checked="selectedRoleIds.includes(role.id)" @change="toggleRole(role.id, $event.target.checked)"/> {{ role.name }} <small>({{ role.slug }})</small></label></div><footer><button type="button" class="users-light" @click="modal = ''">Batal</button><button class="users-primary" :disabled="saving"><Save :size="14"/> {{ saving ? 'Menyimpan...' : 'Simpan role' }}</button></footer></form></div>
   </section>
 </template>

@@ -1,6 +1,9 @@
 <script setup>
-import { ArrowRight, ArrowUpRight, MapPinned, FileText, Newspaper, MessageSquareText, Building2, Map, Layers3, ShieldCheck, Compass } from 'lucide-vue-next'
+import { onMounted, ref } from 'vue'
+import { ArrowRight, ArrowUpRight, MapPinned, FileText, Newspaper, MessageSquareText, Building2, Layers3, ShieldCheck, Compass } from 'lucide-vue-next'
 import GovernmentCampus3D from '@/components/public/GovernmentCampus3D.vue'
+import { simtaruApi } from '@/services/simtaru'
+import { unwrap } from '@/services/api'
 
 const services = [
   { icon: MapPinned, number: '01', title: 'WebGIS Tata Ruang', text: 'Jelajahi informasi tata ruang melalui peta interaktif dan layer tematik.', to: '/webgis' },
@@ -8,11 +11,52 @@ const services = [
   { icon: Building2, number: '03', title: 'Informasi Wilayah', text: 'Kenali profil wilayah dan informasi administrasi Kabupaten Kutai Barat.', to: '/wilayah' },
   { icon: MessageSquareText, number: '04', title: 'Layanan Pengaduan', text: 'Sampaikan aspirasi dan laporan terkait informasi tata ruang.', to: '/pengaduan' },
 ]
-const news = [
-  { category: 'Informasi', title: 'Informasi dan kebijakan penataan ruang Kabupaten Kutai Barat', symbol: '01', tone: 'forest' },
-  { category: 'Dokumen', title: 'Pusat akses dokumen perencanaan dan pemanfaatan ruang', symbol: '02', tone: 'gold' },
-  { category: 'WebGIS', title: 'Eksplorasi data spasial melalui peta interaktif', symbol: '03', tone: 'blue' },
-]
+
+const news = ref([])
+const newsLoading = ref(false)
+const newsError = ref('')
+
+function extractItems(response) {
+  const payload = unwrap(response)
+  if (Array.isArray(payload)) return payload
+  if (Array.isArray(payload?.data)) return payload.data
+  if (Array.isArray(payload?.items)) return payload.items
+  return []
+}
+
+function formatNewsDate(value) {
+  if (!value) return 'Informasi publik'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return 'Informasi publik'
+  return date.toLocaleDateString('id-ID', { day: '2-digit', month: 'long', year: 'numeric' })
+}
+
+function newsExcerpt(item) {
+  const source = item.excerpt || item.summary || item.content || item.body || ''
+  return String(source).replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 150)
+}
+
+async function loadLandingNews() {
+  newsLoading.value = true
+  newsError.value = ''
+  try {
+    const response = await simtaruApi.news.publicList({ per_page: 3 })
+    news.value = extractItems(response).slice(0, 3).map((item, index) => ({
+      ...item,
+      categoryName: item.category?.name || item.category_name || item.category?.title || 'Informasi',
+      publishedDate: formatNewsDate(item.published_at || item.publishedAt || item.created_at),
+      excerptText: newsExcerpt(item),
+      tone: ['forest', 'gold', 'blue'][index % 3],
+    }))
+  } catch (error) {
+    newsError.value = error?.response?.data?.message || 'Informasi terkini belum dapat dimuat.'
+    news.value = []
+  } finally {
+    newsLoading.value = false
+  }
+}
+
+onMounted(loadLandingNews)
 </script>
 
 <template>
@@ -57,8 +101,10 @@ const news = [
     <div class="section-heading-row"><div><div class="section-overline">LAYANAN INFORMASI</div><h2>Jelajahi <em>layanan SIMTARU.</em></h2></div><p>Berbagai kanal informasi dan layanan tata ruang tersedia dalam satu portal.</p></div>
     <div class="services-grid">
       <RouterLink v-for="service in services" :key="service.number" :to="service.to" class="service-card">
-        <div class="service-card__top"><span>{{service.number}}</span><component :is="service.icon" :size="23"/></div>
-        <div><h3>{{service.title}}</h3><p>{{service.text}}</p></div><span class="service-card__arrow"><ArrowUpRight :size="18"/></span>
+        <div class="service-card__top"><span>{{service.number}}</span></div>
+        <div class="service-card__icon"><component :is="service.icon" :size="30" :stroke-width="1.7"/></div>
+        <div class="service-card__content"><h3>{{service.title}}</h3><p>{{service.text}}</p></div>
+        <span class="service-card__arrow"><ArrowUpRight :size="18"/></span>
       </RouterLink>
     </div>
   </section>
@@ -70,10 +116,26 @@ const news = [
 
   <section id="publikasi" class="news-section page-container">
     <div class="section-heading-row"><div><div class="section-overline">PUSAT INFORMASI</div><h2>Informasi <em>terkini.</em></h2></div><RouterLink to="/berita" class="text-link">Lihat seluruh informasi <ArrowRight :size="16"/></RouterLink></div>
-    <div class="news-grid"><article v-for="item in news" :key="item.symbol" class="news-card" :class="'news-card--'+item.tone">
-      <div class="news-card__art"><span>SIMTARU</span><strong>{{item.symbol}}</strong><div class="news-card__symbol"><Newspaper v-if="item.tone==='forest'" :size="48"/><FileText v-else-if="item.tone==='gold'" :size="48"/><Map v-else :size="48"/></div></div>
-      <div class="news-card__body"><div class="news-meta"><span>{{item.category}}</span><small>Informasi publik</small></div><h3>{{item.title}}</h3><RouterLink to="/berita" class="news-more" aria-label="Baca informasi"><ArrowUpRight :size="18"/></RouterLink></div>
-    </article></div>
+    <div v-if="newsLoading" class="landing-news-state">Memuat informasi terbaru dari SIMTARU...</div>
+    <div v-else-if="news.length" class="news-grid">
+      <article v-for="(item, index) in news" :key="item.id || item.slug || index" class="news-card" :class="'news-card--'+item.tone">
+        <div class="news-card__art">
+          <img v-if="item.cover_url || item.image_url || item.thumbnail_url" :src="item.cover_url || item.image_url || item.thumbnail_url" :alt="item.title" loading="lazy">
+          <template v-else><span>SIMTARU</span><strong>{{String(index + 1).padStart(2, '0')}}</strong><div class="news-card__symbol"><Newspaper :size="48"/></div></template>
+        </div>
+        <div class="news-card__body">
+          <div class="news-meta"><span>{{item.categoryName}}</span><small>{{item.publishedDate}}</small></div>
+          <h3>{{item.title}}</h3>
+          <p v-if="item.excerptText">{{item.excerptText}}</p>
+          <RouterLink :to="{ name: 'public.berita' }" class="news-more" :aria-label="`Baca ${item.title}`"><ArrowUpRight :size="18"/></RouterLink>
+        </div>
+      </article>
+    </div>
+    <div v-else class="landing-news-state">
+      <Newspaper :size="25"/>
+      <strong>{{newsError || 'Belum ada informasi yang dipublikasikan.'}}</strong>
+      <span>Informasi akan ditampilkan di sini setelah tersedia pada publikasi SIMTARU.</span>
+    </div>
   </section>
 
   <section class="public-cta"><div class="page-container public-cta__inner"><div><div class="section-overline section-overline--gold">MULAI JELAJAHI</div><h2>Ruang yang terencana,<br><em>masa depan bersama.</em></h2></div><RouterLink to="/webgis" class="btn-gold">Jelajahi SIMTARU <ArrowRight :size="17"/></RouterLink></div></section>

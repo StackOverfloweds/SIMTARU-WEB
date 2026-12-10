@@ -13,6 +13,20 @@ api.interceptors.request.use((config) => {
     useLoadingStore().startRequest()
     config._globalLoadingStarted = true
   }
+
+  // Jangan kirim Content-Type: application/json untuk FormData.
+  // Browser/Axios harus menentukan multipart/form-data beserta boundary
+  // agar Laravel dapat membaca upload sebagai UploadedFile yang valid.
+  if (typeof FormData !== 'undefined' && config.data instanceof FormData) {
+    if (typeof config.headers?.delete === 'function') {
+      config.headers.delete('Content-Type')
+    } else if (config.headers) {
+      for (const header of Object.keys(config.headers)) {
+        if (header.toLowerCase() === 'content-type') delete config.headers[header]
+      }
+    }
+  }
+
   const token = localStorage.getItem('simtaru_access_token') || sessionStorage.getItem('simtaru_access_token')
   if (token) config.headers.Authorization = `Bearer ${token}`
   return config

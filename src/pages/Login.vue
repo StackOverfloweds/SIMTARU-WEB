@@ -41,7 +41,9 @@ function closeFeedback() {
   feedback.value.open = false
   if (feedback.value.type === 'success') {
     const isPublic = auth.hasRole('public')
-    router.replace(route.query.redirect || (isPublic ? '/' : '/admin/dashboard'))
+    const defaultRoute = isPublic ? '/' : auth.isSuperAdmin ? '/admin/pengguna' : '/admin/dashboard'
+    const requestedRoute = typeof route.query.redirect === 'string' ? route.query.redirect : defaultRoute
+    router.replace(requestedRoute)
   }
 }
 </script>

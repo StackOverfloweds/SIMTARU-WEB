@@ -24,24 +24,37 @@ const navGroups = [
     { label: 'RDTR', icon: Map, to: '/admin/rdtr', name: 'admin.rdtr', permission: 'gis.layers.view' },
     { label: 'Data Tematik', icon: Layers3, to: '/admin/data-tematik', name: 'admin.thematic', permission: 'gis.datasets.view' },
     { label: 'Peta & Layer', icon: Map, to: '/admin/layers', name: 'admin.layers', permission: 'gis.layers.view' },
-    { label: 'Wilayah Administrasi', icon: MapPinned, to: '/admin/wilayah', name: 'admin.regions', permission: 'regions.view' },
+    { label: 'Wilayah Administrasi', icon: MapPinned, to: '/admin/wilayah', name: 'admin.regions', permission: 'regions.view', unavailable: true },
   ]},
   { label: 'KONTEN & LAYANAN', items: [
     { label: 'Document', icon: FileText, to: '/admin/dokumen', name: 'admin.documents', permission: 'documents.view' },
-    { label: 'Pengguna', icon: Users, to: '/admin/pengguna', name: 'admin.users', permission: 'users.view' },
-    { label: 'Role & Hak Akses', icon: ShieldCheck, to: '/admin/hak-akses', name: 'admin.permissions', permissionAll: ['roles.view', 'permissions.view'] },
+    { label: 'Pengguna', icon: Users, to: '/admin/pengguna', name: 'admin.users', permission: 'users.view', superAdminOnly: true },
+    { label: 'Role & Hak Akses', icon: ShieldCheck, to: '/admin/hak-akses', name: 'admin.permissions', permissionAll: ['roles.view', 'permissions.view'], superAdminOnly: true },
     { label: 'News', icon: Newspaper, to: '/admin/berita', name: 'admin.news', permission: 'news.view' },
     { label: 'Complaint', icon: MessageSquareWarning, to: '/admin/pengaduan', name: 'admin.complaints', permission: 'complaints.view' },
-    { label: 'Laporan', icon: ClipboardList, to: '/admin/laporan', name: 'admin.reports', permission: 'reports.view' },
+    { label: 'Laporan', icon: ClipboardList, to: '/admin/laporan', name: 'admin.reports', permission: 'reports.view', unavailable: true },
   ]},
   { label: 'SISTEM', items: [
-    { label: 'Audit Log', icon: ScrollText, to: '/admin/audit-log', name: 'admin.audit', permission: 'audit.view' },
-    { label: 'Pengaturan', icon: Settings, to: '/admin/pengaturan', name: 'admin.settings', permission: 'settings.view' },
+    { label: 'Audit Log', icon: ScrollText, to: '/admin/audit-log', name: 'admin.audit', superAdminOnly: true },
+    { label: 'Pengaturan', icon: Settings, to: '/admin/pengaturan', name: 'admin.settings', unavailable: true },
   ]},
 ]
 const pageTitle = computed(() => route.meta.title || 'Dashboard')
 const pageDescription = computed(() => route.meta.description || 'Ringkasan dan pemantauan sistem informasi tata ruang.')
-const visibleNavGroups = computed(() => navGroups.map(group => ({ ...group, items: group.items.filter(item => (!item.permission && !item.permissionAll) || (item.permissionAll ? auth.canAll(item.permissionAll) : (Array.isArray(item.permission) ? auth.canAny(item.permission) : auth.can(item.permission)))) })).filter(group => group.items.length))
+const canSeeNavItem = (item) => {
+  // Super Admin dibatasi hanya ke Pengguna, Role & Hak Akses, dan Audit Log.
+  if (auth.isSuperAdmin) return item.superAdminOnly === true
+  // Menu yang belum tersedia atau tidak diizinkan tidak ditampilkan sama sekali.
+  if (item.unavailable || item.superAdminOnly) return false
+  if (item.permissionAll) return auth.canAll(item.permissionAll)
+  if (item.permission) return Array.isArray(item.permission)
+    ? auth.canAny(item.permission)
+    : auth.can(item.permission)
+  return true
+}
+const visibleNavGroups = computed(() => navGroups
+  .map(group => ({ ...group, items: group.items.filter(canSeeNavItem) }))
+  .filter(group => group.items.length))
 const displayName = computed(() => auth.user?.profile?.full_name || auth.user?.username || 'Pengguna')
 const displayRole = computed(() => auth.roles.map(role => role.name || role.slug).join(', ') || 'Pengguna')
 const initials = computed(() => displayName.value.split(' ').slice(0,2).map(part => part[0]).join('').toUpperCase())
@@ -62,12 +75,12 @@ async function signOut() { try { await auth.logout() } finally { router.replace(
         <section v-for="group in visibleNavGroups" :key="group.label" class="admin-nav-group">
           <p v-if="!collapsed" class="admin-nav-heading">{{ group.label }}</p>
           <RouterLink v-for="item in group.items" :key="item.name" :to="item.to" class="admin-nav-link" :class="{ 'is-active': route.name === item.name }" :title="collapsed ? item.label : undefined" @click="mobileOpen = false">
-            <component :is="item.icon" :size="18" :stroke-width="1.8"/><span v-if="!collapsed">{{ item.label }}</span><span v-if="!collapsed && item.name === 'admin.users'" class="admin-nav-count">12</span>
+            <component :is="item.icon" :size="18" :stroke-width="1.8"/><span v-if="!collapsed">{{ item.label }}</span>
           </RouterLink>
         </section>
       </nav>
       <div class="admin-sidebar__bottom">
-        <div v-if="!collapsed" class="admin-help-card"><span class="admin-help-icon"><Settings :size="16"/></span><strong>Butuh bantuan?</strong><p>Pusat bantuan pengelolaan SIMTARU.</p><button @click="navigate('/admin/pengaturan')">Lihat panduan <ChevronRight :size="13"/></button></div>
+        <div v-if="!collapsed && !auth.isSuperAdmin" class="admin-help-card"><span class="admin-help-icon"><Settings :size="16"/></span><strong>Butuh bantuan?</strong><p>Pusat bantuan pengelolaan SIMTARU.</p><button @click="navigate('/admin/pengaturan')">Lihat panduan <ChevronRight :size="13"/></button></div>
         <button class="admin-collapse-btn" @click="collapsed = !collapsed"><PanelLeftClose v-if="!collapsed" :size="16"/><PanelLeftOpen v-else :size="16"/><span v-if="!collapsed">Ciutkan menu</span></button>
       </div>
     </aside>
