@@ -67,6 +67,8 @@ export const simtaruApi = {
     detail: (id) => api.get(`/documents/${id}`),
     update: (id, payload) => api.put(`/documents/${id}`, payload),
     remove: (id) => api.delete(`/documents/${id}`),
+    download: (id) => api.get(`/documents/${id}/download`, { responseType: 'blob' }),
+    downloadVersion: (id, versionId) => api.get(`/documents/${id}/versions/${versionId}/download`, { responseType: 'blob' }),
   },
   documentCategories: {
     list: (params = {}) => api.get('/document-categories', { params }),
