@@ -19,6 +19,8 @@ const editingId = ref(null)
 const confirmDelete = ref(null)
 const toast = ref('')
 const selectedFile = ref(null)
+const imagePreview = ref('')
+const existingThumbnail = ref('')
 const categoryOptions = ref({ news: [], documents: [] })
 const saving = ref(false)
 const form = reactive({})
@@ -74,7 +76,20 @@ function listFrom(response) {
   return []
 }
 function normalizeRow(item, moduleKey) {
-  if (moduleKey === 'news') return { ...item, name: item.title, category: item.category?.name || item.category || '—', author: item.author?.name || item.creator?.username || '—', excerpt: item.excerpt || item.summary || item.content || '', date: item.published_at || item.created_at || '—', views: item.views ?? '—', status: item.status || '—' }
+  if (moduleKey === 'news') {
+    const plainContent = String(item.content || '').replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim()
+    return {
+      ...item,
+      name: item.title,
+      category: item.category?.name || item.category || 'Informasi',
+      author: item.author?.username || item.author?.name || item.creator?.username || 'Admin SIMTARU',
+      excerpt: item.excerpt || item.summary || plainContent,
+      thumbnailUrl: item.thumbnail_url || item.thumbnailUrl || null,
+      date: item.published_at || item.created_at || '—',
+      views: item.views ?? '—',
+      status: item.status || '—',
+    }
+  }
   if (moduleKey === 'documents') return { ...item, name: item.title, number: item.document_number || item.reference_number || item.description || '', category: item.category?.name || '—', visibility: item.visibility || '—', size: item.latest_version?.file_size || '—', date: item.updated_at || item.created_at || '—', status: item.status || '—' }
   if (moduleKey === 'spatial') return { ...item, name: item.name || item.title || `Dataset ${item.id}`, type: item.geometry_type || item.type || '—', category: item.category?.name || '—', source: item.source || item.source_name || '—', size: item.size || '—', updated: item.updated_at || '—', status: item.status || '—' }
   if (moduleKey === 'complaints') return { ...item, code: item.code || `#${item.id}`, subject: item.subject || item.message || 'Pengaduan', reporter: item.display_name || item.name || 'Warga', category: item.category?.name || '—', date: item.created_at || '—', location: item.location || '—', description: item.message || item.description || '', status: item.is_hidden ? 'Disembunyikan' : (item.status || 'Menunggu') }
@@ -119,18 +134,33 @@ function resetForm() {
   if (isNews.value) form.status = 'draft'
   if (isDocument.value) { form.status = 'draft'; form.visibility = 'public' }
   selectedFile.value = null
+  if (imagePreview.value) URL.revokeObjectURL(imagePreview.value)
+  imagePreview.value = ''
+  existingThumbnail.value = ''
 }
 function openCreate() { editingId.value = null; resetForm(); modal.value = true }
 function openEdit(row) {
   editingId.value = row.id; resetForm()
-  if (isNews.value) Object.assign(form, { title: row.title || '', slug: row.slug || '', category_id: row.category_id || row.category?.id || '', content: row.content || '', status: row.status || 'draft' })
+  if (isNews.value) {
+    Object.assign(form, { title: row.title || '', slug: row.slug || '', category_id: row.category_id || row.category?.id || '', content: row.content || '', status: row.status || 'draft' })
+    existingThumbnail.value = row.thumbnailUrl || row.thumbnail_url || ''
+  }
   else if (isDocument.value) Object.assign(form, { title: row.title || '', category_id: row.category_id || row.category?.id || '', description: row.description || '', visibility: row.visibility || 'public', status: row.status || 'draft' })
   else if (isCategory.value) Object.assign(form, { category_type: row._categoryType || 'news', name: row.name || '', slug: row.slug || '', description: row.description || '' })
   else Object.assign(form, row)
   modal.value = true
 }
 function editDetail() { const row = detail.value; detail.value = null; openEdit(row) }
-function fileChanged(event) { selectedFile.value = event.target.files?.[0] || null }
+function fileChanged(event) {
+  selectedFile.value = event.target.files?.[0] || null
+  if (imagePreview.value) URL.revokeObjectURL(imagePreview.value)
+  imagePreview.value = selectedFile.value && isNews.value ? URL.createObjectURL(selectedFile.value) : ''
+}
+function clearImageSelection() {
+  selectedFile.value = null
+  if (imagePreview.value) URL.revokeObjectURL(imagePreview.value)
+  imagePreview.value = ''
+}
 async function saveRecord() {
   saving.value = true
   try {
@@ -142,8 +172,13 @@ async function saveRecord() {
       const payload = new FormData(); Object.entries(form).forEach(([k,v]) => { if (v !== '' && v != null) payload.append(k, v) })
       if (selectedFile.value) payload.append('thumbnail', selectedFile.value)
       if (editingId.value) {
-        if (selectedFile.value) throw new Error('Untuk mengubah thumbnail, hapus berita dan unggah ulang. Edit metadata tetap tersedia tanpa mengganti thumbnail.')
-        await simtaruApi.news.update(editingId.value, Object.fromEntries(Object.entries(form).filter(([,v]) => v !== '')))
+        // Endpoint update hanya menerima status draft; status workflow diubah melalui endpoint review/publish.
+        payload.delete('status')
+        if (selectedFile.value) payload.append('_method', 'PUT')
+        const updatePayload = selectedFile.value
+          ? payload
+          : Object.fromEntries(Object.entries(form).filter(([field, value]) => field !== 'status' && value !== ''))
+        await simtaruApi.news.update(editingId.value, updatePayload)
       } else await simtaruApi.news.create(payload)
     } else if (isDocument.value) {
       const payload = new FormData(); Object.entries(form).forEach(([k,v]) => { if (v !== '' && v != null) payload.append(k, v) })
@@ -212,7 +247,11 @@ function statusClass(status) { return ({ Published: 'success', Aktif: 'success',
 
     <div class="dm-toolbar"><div class="dm-tabs"><button v-for="tab in config.tabs" :key="tab" :class="{ active: activeTab === tab }" @click="activeTab = tab">{{ tab }}<span v-if="tab === 'Semua'">{{ rows.length }}</span></button></div><div class="dm-toolbar-actions"><label class="dm-search"><Search :size="16"/><input v-model="search" :placeholder="config.searchPlaceholder"/><kbd>⌕</kbd></label><button class="dm-filter-btn" @click="activeTab = 'Semua'; search = ''"><SlidersHorizontal :size="15"/> Reset</button><button v-if="isComplaint" class="dm-primary-btn" @click="handleAction"><Download :size="16"/> {{ config.action }}</button><button v-else-if="isSpatial || isNews || isDocument || isCategory" class="dm-primary-btn" @click="openCreate"><Plus :size="16"/> {{ config.action }}</button></div></div>
 
-    <div v-if="isNews" class="dm-news-grid"><article v-for="row in filteredRows" :key="row.id" class="dm-news-card"><div class="dm-news-cover" :class="`cover-${row.id % 4}`"><span>{{ row.category }}</span><Newspaper :size="34"/></div><div class="dm-news-body"><div class="dm-news-meta"><span :class="`dm-status ${statusClass(row.status)}`">{{ row.status }}</span><small>{{ row.date }}</small></div><h3>{{ row.title }}</h3><p>{{ row.excerpt }}</p><div class="dm-news-foot"><span>{{ row.author }} · {{ row.views }} views</span><div><button title="Lihat" @click="detail = row"><Eye :size="15"/></button><button title="Ubah" @click="openEdit(row)"><Pencil :size="15"/></button><button v-if="['draft','revision'].includes(row.status)" title="Kirim untuk review" @click="runNewsAction(row, 'submit')"><Send :size="15"/></button><button v-if="row.status === 'in_review'" title="Setujui dan terbitkan" @click="runNewsAction(row, 'approve')"><Check :size="15"/></button><button v-if="row.status === 'in_review'" title="Minta revisi" @click="runNewsAction(row, 'revision')"><Pencil :size="15"/></button><button v-if="row.status === 'published'" title="Arsipkan" @click="runNewsAction(row, 'archive')"><Archive :size="15"/></button><button title="Hapus" @click="confirmDelete = row"><Trash2 :size="15"/></button></div></div></div></article><div v-if="!filteredRows.length" class="dm-empty">Tidak ada berita yang cocok dengan pencarian.</div></div>
+    <div v-if="isNews" class="dm-news-grid"><article v-for="row in filteredRows" :key="row.id" class="dm-news-card"><div class="dm-news-cover" :class="`cover-${row.id % 4}`">
+        <div class="dm-news-cover-fallback"><Newspaper :size="34"/></div>
+        <img v-if="row.thumbnailUrl" :src="row.thumbnailUrl" :alt="`Thumbnail ${row.title}`" loading="lazy" @error="$event.target.style.display = 'none'"/>
+        <span>{{ row.category }}</span>
+      </div><div class="dm-news-body"><div class="dm-news-meta"><span :class="`dm-status ${statusClass(row.status)}`">{{ row.status }}</span><small>{{ row.date }}</small></div><h3>{{ row.title }}</h3><p>{{ row.excerpt }}</p><div class="dm-news-foot"><span>{{ row.author }} · {{ row.views }} views</span><div><button title="Lihat" @click="detail = row"><Eye :size="15"/></button><button title="Ubah" @click="openEdit(row)"><Pencil :size="15"/></button><button v-if="['draft','revision'].includes(row.status)" title="Kirim untuk review" @click="runNewsAction(row, 'submit')"><Send :size="15"/></button><button v-if="row.status === 'in_review'" title="Setujui dan terbitkan" @click="runNewsAction(row, 'approve')"><Check :size="15"/></button><button v-if="row.status === 'in_review'" title="Minta revisi" @click="runNewsAction(row, 'revision')"><Pencil :size="15"/></button><button v-if="row.status === 'published'" title="Arsipkan" @click="runNewsAction(row, 'archive')"><Archive :size="15"/></button><button title="Hapus" @click="confirmDelete = row"><Trash2 :size="15"/></button></div></div></div></article><div v-if="!filteredRows.length" class="dm-empty">Tidak ada berita yang cocok dengan pencarian.</div></div>
 
     <div v-else-if="isComplaint" class="dm-complaint-list"><article v-for="row in filteredRows" :key="row.id" class="dm-complaint-row"><div class="dm-complaint-priority" :class="row.status === 'Menunggu' ? 'priority-wait' : 'priority-normal'"><AlertCircle v-if="row.status === 'Menunggu'" :size="18"/><MessageSquareWarning v-else :size="18"/></div><div class="dm-complaint-main"><div class="dm-complaint-meta"><strong>{{ row.code }}</strong><span :class="`dm-status ${statusClass(row.status)}`">{{ row.status }}</span><small>{{ row.date }}</small></div><h3>{{ row.subject }}</h3><p>{{ row.category }} <span>·</span> {{ row.location }}</p><small class="dm-complaint-reporter">Pelapor: {{ row.reporter }}</small></div><div class="dm-complaint-actions"><button class="dm-row-btn" @click="detail = row"><Eye :size="15"/> Detail</button><button class="dm-row-btn" @click="changeStatus(row, row.is_hidden ? 'Tampilkan' : 'Disembunyikan')">{{ row.is_hidden ? 'Pulihkan' : 'Sembunyikan' }}</button></div></article><div v-if="!filteredRows.length" class="dm-empty">Tidak ada pengaduan pada filter ini.</div></div>
 
@@ -222,10 +261,29 @@ function statusClass(status) { return ({ Published: 'success', Aktif: 'success',
     <div v-else-if="loadError" class="dm-demo-note"><span><AlertCircle :size="15"/></span><p><strong>Data backend tidak dapat dimuat.</strong> {{ loadError }} <button @click="loadRows()">Coba lagi</button></p></div>
     <div v-else class="dm-demo-note"><span><CheckCircle2 :size="15"/></span><p><strong>Terhubung ke backend.</strong> Daftar dan operasi yang tersedia diproses melalui endpoint SIMTARU API sesuai hak akses akun.</p></div>
 
-    <Transition name="dm-fade"><div v-if="modal" class="dm-modal-backdrop" @click.self="modal = false"><section class="dm-modal"><header><div><span class="dm-modal-kicker">SIMTARU · DATA MANAGEMENT</span><h2>{{ editingId ? 'Edit' : 'Tambah' }} {{ config.title }}</h2><p>Lengkapi informasi di bawah ini.</p></div><button class="dm-close" @click="modal = false"><X :size="19"/></button></header><form @submit.prevent="saveRecord"><div class="dm-form-grid"><label v-for="field in config.fields" :key="field.key" class="dm-form-field" :class="{ 'field-full': field.type === 'textarea' }"><span>{{ field.label }} <i v-if="field.required">*</i></span><select v-if="field.type === 'select'" v-model="form[field.key]"><option value="" disabled>Pilih {{ field.label.toLowerCase() }}</option><option v-for="option in (field.key === 'category_id' ? (isNews ? categoryOptions.news : categoryOptions.documents).map(x => ({ value: x.id, label: x.name })) : field.options.map(x => ({ value: x, label: x })))" :key="option.value" :value="option.value">{{ option.label }}</option></select><textarea v-else-if="field.type === 'textarea'" v-model="form[field.key]" rows="3" :placeholder="field.placeholder"></textarea><input v-else v-model="form[field.key]" :placeholder="field.placeholder"/></label><label v-if="isSpatial || isDocument || isNews" class="dm-upload-field field-full"><input type="file" :accept="isSpatial ? '.zip,application/zip' : isNews ? 'image/jpeg,image/png,image/webp' : '.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.csv,.txt,.jpg,.jpeg,.png,.zip'" @change="fileChanged"/><span class="dm-upload-icon"><FileUp :size="20"/></span><strong>{{ selectedFile?.name || (isSpatial ? 'Pilih ZIP FileGDB' : isNews ? 'Pilih thumbnail berita (opsional)' : 'Pilih file dokumen (opsional)') }}</strong><small>{{ isSpatial ? 'ZIP berisi satu direktori FileGDB, maksimal 512 MB' : isNews ? 'JPG, PNG, WEBP maksimal 5 MB' : 'PDF, Office, CSV, TXT, gambar atau ZIP maksimal 20 MB' }}</small></label></div><footer><button type="button" class="dm-cancel-btn" @click="modal = false">Batal</button><button type="submit" class="dm-primary-btn" :disabled="saving"><Check :size="16"/> {{ saving ? 'Menyimpan...' : editingId ? 'Simpan Perubahan' : 'Simpan Data' }}</button></footer></form></section></div></Transition>
+    <Transition name="dm-fade"><div v-if="modal" class="dm-modal-backdrop" @click.self="modal = false"><section class="dm-modal"><header><div><span class="dm-modal-kicker">SIMTARU · DATA MANAGEMENT</span><h2>{{ editingId ? 'Edit' : 'Tambah' }} {{ config.title }}</h2><p>Lengkapi informasi di bawah ini.</p></div><button class="dm-close" @click="modal = false"><X :size="19"/></button></header><form @submit.prevent="saveRecord"><div class="dm-form-grid"><label v-for="field in config.fields" :key="field.key" class="dm-form-field" :class="{ 'field-full': field.type === 'textarea' }"><span>{{ field.label }} <i v-if="field.required">*</i></span><select v-if="field.type === 'select'" v-model="form[field.key]"><option value="" disabled>Pilih {{ field.label.toLowerCase() }}</option><option v-for="option in (field.key === 'category_id' ? (isNews ? categoryOptions.news : categoryOptions.documents).map(x => ({ value: x.id, label: x.name })) : field.options.map(x => ({ value: x, label: x })))" :key="option.value" :value="option.value">{{ option.label }}</option></select><textarea v-else-if="field.type === 'textarea'" v-model="form[field.key]" rows="3" :placeholder="field.placeholder"></textarea><input v-else v-model="form[field.key]" :placeholder="field.placeholder"/></label><label v-if="isSpatial || isDocument || isNews" class="dm-upload-field field-full"><input type="file" :accept="isSpatial ? '.zip,application/zip' : isNews ? 'image/jpeg,image/png,image/webp' : '.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.csv,.txt,.jpg,.jpeg,.png,.zip'" @change="fileChanged"/><span class="dm-upload-icon"><FileUp :size="20"/></span><strong>{{ selectedFile?.name || (isSpatial ? 'Pilih ZIP FileGDB' : isNews ? 'Pilih thumbnail berita (opsional)' : 'Pilih file dokumen (opsional)') }}</strong><small>{{ isSpatial ? 'ZIP berisi satu direktori FileGDB, maksimal 512 MB' : isNews ? 'JPG, PNG, WEBP maksimal 5 MB' : 'PDF, Office, CSV, TXT, gambar atau ZIP maksimal 20 MB' }}</small></label>
+        <div v-if="isNews && (imagePreview || existingThumbnail)" class="dm-news-upload-preview">
+          <img :src="imagePreview || existingThumbnail" alt="Pratinjau thumbnail berita"/>
+          <div><strong>{{ imagePreview ? 'Thumbnail baru' : 'Thumbnail saat ini' }}</strong><small>{{ imagePreview ? 'Gambar ini akan menggantikan thumbnail sebelumnya setelah disimpan.' : 'Pilih gambar baru di atas jika ingin menggantinya.' }}</small></div>
+          <button v-if="imagePreview" type="button" @click="clearImageSelection">Batalkan gambar baru</button>
+        </div>
+      </div><footer><button type="button" class="dm-cancel-btn" @click="modal = false">Batal</button><button type="submit" class="dm-primary-btn" :disabled="saving"><Check :size="16"/> {{ saving ? 'Menyimpan...' : editingId ? 'Simpan Perubahan' : 'Simpan Data' }}</button></footer></form></section></div></Transition>
 
-    <Transition name="dm-fade"><div v-if="detail" class="dm-modal-backdrop" @click.self="detail = null"><section class="dm-modal dm-detail-modal"><header><div><span class="dm-modal-kicker">DETAIL INFORMASI</span><h2>{{ detail.title || detail.name || detail.subject }}</h2><p>Pratinjau data pada mode frontend.</p></div><button class="dm-close" @click="detail = null"><X :size="19"/></button></header><div class="dm-detail-content"><div v-for="(value, name) in detail" :key="name" class="dm-detail-item"><small>{{ name }}</small><strong>{{ value || '—' }}</strong></div></div><footer><button class="dm-cancel-btn" @click="detail = null">Tutup</button><button v-if="isNews || isDocument || isCategory" class="dm-primary-btn" @click="editDetail"><Pencil :size="15"/> Ubah</button></footer></section></div></Transition>
+    <Transition name="dm-fade"><div v-if="detail" class="dm-modal-backdrop" @click.self="detail = null"><section class="dm-modal dm-detail-modal"><header><div><span class="dm-modal-kicker">DETAIL INFORMASI</span><h2>{{ detail.title || detail.name || detail.subject }}</h2><p>Pratinjau data pada mode frontend.</p></div><button class="dm-close" @click="detail = null"><X :size="19"/></button></header><img v-if="isNews && (detail.thumbnailUrl || detail.thumbnail_url)" class="dm-detail-news-image" :src="detail.thumbnailUrl || detail.thumbnail_url" :alt="`Thumbnail ${detail.title}`"/><div class="dm-detail-content"><div v-for="(value, name) in detail" :key="name" class="dm-detail-item"><small>{{ name }}</small><strong>{{ value || '—' }}</strong></div></div><footer><button class="dm-cancel-btn" @click="detail = null">Tutup</button><button v-if="isNews || isDocument || isCategory" class="dm-primary-btn" @click="editDetail"><Pencil :size="15"/> Ubah</button></footer></section></div></Transition>
     <Transition name="dm-fade"><div v-if="confirmDelete" class="dm-modal-backdrop" @click.self="confirmDelete = null"><section class="dm-confirm-modal"><span class="dm-confirm-icon"><Trash2 :size="22"/></span><h2>Hapus data ini?</h2><p>Data <strong>{{ confirmDelete.title || confirmDelete.name || confirmDelete.subject }}</strong> akan dihapus dari server SIMTARU.</p><div><button class="dm-cancel-btn" @click="confirmDelete = null">Batal</button><button class="dm-danger-btn" @click="removeRecord"><Trash2 :size="15"/> Hapus</button></div></section></div></Transition>
     <Transition name="dm-toast"><div v-if="toast" class="dm-toast"><CheckCircle2 :size="17"/> {{ toast }}</div></Transition>
   </section>
 </template>
+.dm-news-cover{position:relative;isolation:isolate;overflow:hidden}
+.dm-news-cover>img{position:absolute;inset:0;z-index:1;width:100%;height:100%;object-fit:cover;transition:transform .35s ease}
+.dm-news-card:hover .dm-news-cover>img{transform:scale(1.035)}
+.dm-news-cover-fallback{position:absolute;inset:0;display:grid;place-items:center;opacity:.78}
+.dm-news-cover>span{position:absolute;z-index:2;top:12px;left:12px;max-width:calc(100% - 24px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dm-news-upload-preview{display:flex;align-items:center;gap:12px;grid-column:1/-1;padding:11px;border:1px solid #e4ebf3;border-radius:10px;background:#f8fafd}
+.dm-news-upload-preview img{width:100px;height:68px;flex:none;border-radius:7px;object-fit:cover;background:#e8edf3}
+.dm-news-upload-preview>div{display:grid;flex:1;gap:4px}
+.dm-news-upload-preview strong{color:#3c526f;font-size:10px}
+.dm-news-upload-preview small{color:#8b9aab;font-size:9px;line-height:1.5}
+.dm-news-upload-preview button{padding:7px 9px;border:1px solid #e5d4d2;border-radius:7px;background:#fff;color:#b35a54;font-size:8px;font-weight:800;cursor:pointer}
+.dm-detail-news-image{display:block;width:100%;max-height:260px;margin:4px 0 16px;border-radius:10px;object-fit:cover}
+

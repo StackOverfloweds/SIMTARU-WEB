@@ -45,7 +45,9 @@ export const simtaruApi = {
     publicDetail: (slug) => api.get(`/public/news/${encodeURIComponent(slug)}`),
     list: (params = {}) => api.get('/news', { params }),
     create: (payload) => api.post('/news', payload),
-    update: (id, payload) => api.put(`/news/${id}`, payload),
+    update: (id, payload) => payload instanceof FormData
+      ? api.post(`/news/${id}`, payload)
+      : api.put(`/news/${id}`, payload),
     remove: (id) => api.delete(`/news/${id}`),
     submit: (id) => api.post(`/news/${id}/submit`),
     approve: (id) => api.post(`/news/${id}/approve`),
@@ -78,6 +80,20 @@ export const simtaruApi = {
     remove: (id) => api.delete(`/document-categories/${id}`),
   },
   gis: {
+    thematicData: {
+      list: (params = {}) => api.get('/gis/thematic-data', { params }),
+      detail: (id) => api.get(`/gis/thematic-data/${id}`),
+      create: (payload) => api.post('/gis/thematic-data', payload),
+      update: (id, payload) => api.put(`/gis/thematic-data/${id}`, payload),
+      remove: (id) => api.delete(`/gis/thematic-data/${id}`),
+    },
+    plans: {
+      list: (params = {}) => api.get('/gis/plans', { params }),
+      detail: (id) => api.get(`/gis/plans/${id}`),
+      create: (payload) => api.post('/gis/plans', payload),
+      update: (id, payload) => api.put(`/gis/plans/${id}`, payload),
+      remove: (id) => api.delete(`/gis/plans/${id}`),
+    },
     publicDatasets: (params = {}) => api.get('/public/gis/datasets', { params }),
     publicDataset: (id) => api.get(`/public/gis/datasets/${id}`),
     publicLayers: (datasetId, params = {}) => api.get(`/public/gis/datasets/${datasetId}/layers`, { params }),
@@ -93,7 +109,7 @@ export const simtaruApi = {
     dataset: (id) => api.get(`/gis/datasets/${id}`),
     importDataset: (payload) => api.post('/gis/datasets', payload),
     removeDataset: (id) => api.delete(`/gis/datasets/${id}`),
-    layers: (datasetId) => api.get(`/gis/datasets/${datasetId}/layers`),
+    layers: (datasetId, params = {}) => api.get(`/gis/datasets/${datasetId}/layers`, { params }),
     layer: (id) => api.get(`/gis/layers/${id}`),
     layerFields: (id) => api.get(`/gis/layers/${id}/fields`),
     layerStatistics: (id) => api.get(`/gis/layers/${id}/statistics`),

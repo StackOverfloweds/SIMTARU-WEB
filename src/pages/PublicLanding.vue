@@ -90,7 +90,8 @@ onMounted(loadLandingNews)
 
   <section id="wilayah" class="region-section">
     <div class="page-container region-layout">
-      <div class="region-copy"><div class="section-overline section-overline--gold">MENGENAL DAERAH</div><h2>Kabupaten Kutai Barat dalam <em>satu pandangan.</em></h2><p>Temukan gambaran wilayah, informasi administrasi, dan data spasial yang menjadi bagian dari penyelenggaraan penataan ruang daerah.</p><RouterLink to="/wilayah" class="region-link">Lihat informasi wilayah <ArrowRight :size="17"/></RouterLink></div>
+      <div class="region-copy"><div class="section-overline section-overline--gold">MENGENAL DAERAH</div><h2>Kabupaten Kutai Barat dalam <em>satu pandangan.</em></h2><p>Temukan gambaran wilayah, informasi administrasi, dan data spasial yang menjadi bagian dari penyelenggaraan penataan ruang daerah.</p>
+    </div>
       <div class="region-visual region-visual--3d">
         <GovernmentCampus3D />
       </div>
