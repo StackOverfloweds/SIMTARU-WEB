@@ -13,13 +13,15 @@ import {
 const route = useRoute()
 const isRdtr = computed(() => route.meta.planType === 'rdtr')
 const planType = computed(() => isRdtr.value ? 'rdtr' : 'rtrw')
+const categories = ref([])
+const categoryOptions = computed(() => categories.value.filter(item => item.is_active !== false))
 const config = computed(() => isRdtr.value ? {
   title: 'RDTR', full: 'Rencana Detail Tata Ruang', eyebrow: 'PENGELOLAAN RENCANA DETAIL',
   description: 'Kelola wilayah perencanaan, dokumen RDTR, struktur blok, zona, subzona, dan ketentuan pemanfaatan ruang.',
   stats: [
-    { label: 'Wilayah Perencanaan', value: counts.value.area, icon: MapPinned, tone: 'blue', note: 'Area perencanaan' },
-    { label: 'Zona & Subzona', value: counts.value.zoning, icon: Layers3, tone: 'green', note: 'Klasifikasi zonasi' },
-    { label: 'Blok Perencanaan', value: counts.value.block, icon: Building2, tone: 'gold', note: 'Blok terdata' },
+    { label: 'Struktur Ruang', value: counts.value.structure, icon: MapPinned, tone: 'blue', note: 'Komponen struktur ruang' },
+    { label: 'Pola Ruang', value: counts.value.pattern, icon: Layers3, tone: 'green', note: 'Komponen pola ruang' },
+    { label: 'Peraturan Zonasi', value: counts.value.zoning, icon: Building2, tone: 'gold', note: 'Ketentuan pemanfaatan ruang' },
     { label: 'Perlu Review', value: counts.value.review, icon: Clock3, tone: 'red', note: 'Menunggu pemeriksaan' },
   ],
 } : {
@@ -32,9 +34,7 @@ const config = computed(() => isRdtr.value ? {
     { label: 'Kawasan Strategis', value: counts.value.strategic, icon: ShieldCheck, tone: 'purple', note: 'Kawasan terdata' },
   ],
 })
-const tabs = computed(() => isRdtr.value
-  ? ['Ringkasan', 'Wilayah Perencanaan', 'Zonasi', 'Ketentuan']
-  : ['Ringkasan', 'Struktur Ruang', 'Pola Ruang', 'Kawasan Strategis'])
+const tabs = computed(() => ['Ringkasan', ...categoryOptions.value.map(item => item.name)])
 const activeTab = ref('Ringkasan')
 const search = ref('')
 const modal = ref(false)
@@ -48,17 +48,12 @@ const loadError = ref('')
 const datasets = ref([])
 const layers = ref([])
 const documents = ref([])
-const form = reactive({ name: '', code: '', category: '', area: '', status: 'draft', period_start: '', period_end: '', period_legacy: '', description: '', source: '', dataset_id: '', layer_id: '', document_id: '' })
+const form = reactive({ name: '', code: '', category: '', category_id: '', area: '', status: 'draft', period_start: '', period_end: '', period_legacy: '', description: '', source: '', dataset_id: '', layer_id: '', document_id: '' })
 const records = ref([])
 
-const categoryOptions = computed(() => isRdtr.value
-  ? ['Wilayah Perencanaan', 'Zona', 'Subzona', 'Blok', 'Ketentuan']
-  : ['Struktur Ruang', 'Pola Ruang', 'Kawasan Strategis'])
 const filtered = computed(() => records.value.filter((item) => {
   const q = search.value.toLowerCase()
-  const tabMatch = activeTab.value === 'Ringkasan' || (isRdtr.value
-    ? (activeTab.value === 'Wilayah Perencanaan' ? item.category === 'Wilayah Perencanaan' : activeTab.value === 'Zonasi' ? ['Zona', 'Subzona', 'Blok'].includes(item.category) : item.category === 'Ketentuan')
-    : item.category === activeTab.value)
+  const tabMatch = activeTab.value === 'Ringkasan' || item.category === activeTab.value
   return tabMatch && `${item.name} ${item.code} ${item.category} ${item.area || ''} ${item.source || ''}`.toLowerCase().includes(q)
 }))
 const counts = computed(() => ({
@@ -70,7 +65,7 @@ const counts = computed(() => ({
   pattern: records.value.filter(x => x.category === 'Pola Ruang').length,
   strategic: records.value.filter(x => x.category === 'Kawasan Strategis').length,
   area: records.value.filter(x => x.category === 'Wilayah Perencanaan').length,
-  zoning: records.value.filter(x => ['Zona', 'Subzona'].includes(x.category)).length,
+  zoning: records.value.filter(x => x.category === 'Peraturan Zonasi').length,
   block: records.value.filter(x => x.category === 'Blok').length,
 }))
 const formTitle = computed(() => editingId.value ? 'Ubah data rencana' : `Tambah data ${config.value.title}`)
@@ -106,6 +101,7 @@ function normalize(row) {
     status: String(row.status || '').toLowerCase(),
     updated: row.updated_at ? new Date(row.updated_at).toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' }) : '-',
     source: row.source || row.dataset?.name || '',
+    category_id: row.category_id || row.category_detail?.id || '',
     dataset_id: row.dataset_id || '',
     layer_id: row.layer_id || '',
     document_id: row.document_id || '',
@@ -128,6 +124,15 @@ async function loadRecords() {
     records.value = []
   } finally { loading.value = false }
 }
+async function loadCategories() {
+  try {
+    const response = await simtaruApi.gis.categories.list({ plan_type: planType.value, is_active: 1, per_page: 100 })
+    categories.value = responseRows(response)
+  } catch (error) {
+    categories.value = []
+    loadError.value = apiMessage(error, 'Kategori spasial gagal dimuat. Periksa izin GIS Category. ')
+  }
+}
 async function loadDatasets() {
   try {
     const response = await simtaruApi.gis.datasets({ per_page: 100 })
@@ -148,33 +153,33 @@ async function loadLayers(datasetId) {
     layers.value = responseRows(response)
   } catch { layers.value = [] }
 }
-watch(planType, async () => { activeTab.value = 'Ringkasan'; search.value = ''; await loadRecords() })
+watch(planType, async () => { activeTab.value = 'Ringkasan'; search.value = ''; await Promise.all([loadRecords(), loadCategories()]) })
 watch(() => form.dataset_id, async (value, oldValue) => {
   if (value !== oldValue) {
     form.layer_id = ''
     await loadLayers(value)
   }
 })
-onMounted(async () => { await Promise.all([loadRecords(), loadDatasets(), loadDocuments()]) })
+onMounted(async () => { await Promise.all([loadRecords(), loadCategories(), loadDatasets(), loadDocuments()]) })
 function resetForm() {
-  Object.assign(form, { name: '', code: '', category: categoryOptions.value[0] || '', area: '', status: 'draft', period_start: '', period_end: '', period_legacy: '', description: '', source: '', dataset_id: '', layer_id: '', document_id: '' })
+  Object.assign(form, { name: '', code: '', category: '', category_id: categoryOptions.value[0]?.id || '', area: '', status: 'draft', period_start: '', period_end: '', period_legacy: '', description: '', source: '', dataset_id: '', layer_id: '', document_id: '' })
   layers.value = []
 }
-async function openCreate() { editingId.value = null; resetForm(); modal.value = true }
+async function openCreate() { editingId.value = null; resetForm(); form.category_id = categoryOptions.value[0]?.id || ''; modal.value = true }
 async function openEdit(item) {
   editingId.value = item.id
-  Object.assign(form, { ...item, period_start: item.period_start || '', period_end: item.period_end || '', period_legacy: item.period_legacy || '', dataset_id: item.dataset_id || '', layer_id: item.layer_id || '', document_id: item.document_id || '' })
+  Object.assign(form, { ...item, category_id: item.category_id || item.category_detail?.id || '', period_start: item.period_start || '', period_end: item.period_end || '', period_legacy: item.period_legacy || '', dataset_id: item.dataset_id || '', layer_id: item.layer_id || '', document_id: item.document_id || '' })
   if (form.dataset_id) await loadLayers(form.dataset_id)
   modal.value = true
 }
 async function saveRecord() {
-  if (!form.name.trim() || !form.code.trim() || !form.category) { notify('Lengkapi nama, kode, dan klasifikasi data.'); return }
+  if (!form.name.trim() || !form.code.trim() || !form.category_id) { notify('Lengkapi nama, kode, dan kategori data.'); return }
   if ((form.period_start && !form.period_end) || (!form.period_start && form.period_end)) { notify('Isi bulan mulai dan bulan akhir periode rencana.'); return }
   if (form.period_start && form.period_end && form.period_end < form.period_start) { notify('Bulan akhir tidak boleh lebih awal dari bulan mulai.'); return }
   saving.value = true
   const payload = {
     plan_type: planType.value,
-    name: form.name.trim(), code: form.code.trim(), category: form.category,
+    name: form.name.trim(), code: form.code.trim(), category_id: form.category_id, category: categoryOptions.value.find(item => item.id === form.category_id)?.name || form.category,
     area: form.area || null, status: form.status, period: formatPeriodValue(form.period_start, form.period_end) || form.period_legacy || null,
     description: form.description || null, source: form.source || null,
     dataset_id: form.dataset_id || null, layer_id: form.layer_id || null, document_id: form.document_id || null,
@@ -244,7 +249,7 @@ function exportCsv() {
 
     <Transition name="plan-toast"><div v-if="toast" class="plan-toast"><CheckCircle2 :size="16"/> {{ toast }}</div></Transition>
 
-    <Transition name="plan-modal"><div v-if="modal" class="plan-modal-backdrop" @click.self="modal = false"><section class="plan-modal-card"><header><div><span class="plan-section-kicker">FORM PENGELOLAAN {{ config.title }}</span><h3>{{ formTitle }}</h3><p>Isi informasi dasar komponen rencana tata ruang.</p></div><button class="plan-modal-close" @click="modal = false"><X :size="18"/></button></header><form @submit.prevent="saveRecord"><div class="plan-form-grid"><label class="plan-field plan-field--wide"><span>Nama data <b>*</b></span><input v-model="form.name" required placeholder="Masukkan nama komponen rencana"/></label><label class="plan-field"><span>Kode / Identifikasi <b>*</b></span><input v-model="form.code" required placeholder="Masukkan kode identifikasi"/></label><label class="plan-field"><span>Klasifikasi <b>*</b></span><select v-model="form.category" required><option value="" disabled>Pilih klasifikasi</option><option v-for="option in categoryOptions" :key="option">{{ option }}</option></select></label><label class="plan-field"><span>Wilayah / Area</span><input v-model="form.area" placeholder="Nama wilayah atau area"/></label><div class="plan-field plan-field--wide"><span>Periode rencana</span><div class="plan-period-range"><label><small>Mulai bulan</small><input v-model="form.period_start" type="month" aria-label="Bulan mulai periode rencana"/></label><span class="plan-period-separator">sampai</span><label><small>Akhir bulan</small><input v-model="form.period_end" type="month" :min="form.period_start || undefined" aria-label="Bulan akhir periode rencana"/></label></div><small class="plan-period-hint">Pilih bulan dan tahun mulai hingga bulan dan tahun berakhir.</small></div><label class="plan-field"><span>Status</span><select v-model="form.status"><option value="draft">Draft</option><option value="review">Review</option><option value="published">Published</option></select></label><label class="plan-field"><span>Sumber / Referensi</span><input v-model="form.source" placeholder="Nama sumber atau dokumen acuan"/></label><label class="plan-field plan-field--wide"><span>Dataset Geospasial</span><select v-model="form.dataset_id"><option value="">Tidak dihubungkan</option><option v-for="dataset in datasets" :key="dataset.id" :value="dataset.id">{{ dataset.name }} ({{ dataset.code }})</option></select></label><label class="plan-field plan-field--wide"><span>Layer Geospasial</span><select v-model="form.layer_id" :disabled="!form.dataset_id"><option value="">Tidak dihubungkan</option><option v-for="layer in layers" :key="layer.id" :value="layer.id">{{ layer.name }}</option></select></label><label class="plan-field plan-field--wide"><span>Dokumen Acuan</span><select v-model="form.document_id"><option value="">Tidak dihubungkan</option><option v-for="document in documents" :key="document.id" :value="document.id">{{ document.title }} — {{ document.status }}</option></select></label><label class="plan-field plan-field--wide"><span>Deskripsi</span><textarea v-model="form.description" rows="3" placeholder="Keterangan komponen rencana..."></textarea></label></div><div class="plan-form-note"><Info :size="14"/> Data akan disimpan ke database. Dokumen acuan, dataset, dan layer bersifat opsional. Hubungkan dokumen yang dikelola melalui modul Dokumen serta geometri dari Data Spasial bila tersedia.</div><footer><button type="button" class="plan-outline-btn" @click="modal = false">Batal</button><button type="submit" class="plan-primary-btn" :disabled="saving"><Save :size="14"/> {{ saving ? 'Menyimpan...' : 'Simpan Data' }}</button></footer></form></section></div></Transition>
+    <Transition name="plan-modal"><div v-if="modal" class="plan-modal-backdrop" @click.self="modal = false"><section class="plan-modal-card"><header><div><span class="plan-section-kicker">FORM PENGELOLAAN {{ config.title }}</span><h3>{{ formTitle }}</h3><p>Isi informasi dasar komponen rencana tata ruang.</p></div><button class="plan-modal-close" @click="modal = false"><X :size="18"/></button></header><form @submit.prevent="saveRecord"><div class="plan-form-grid"><label class="plan-field plan-field--wide"><span>Nama data <b>*</b></span><input v-model="form.name" required placeholder="Masukkan nama komponen rencana"/></label><label class="plan-field"><span>Kode / Identifikasi <b>*</b></span><input v-model="form.code" required placeholder="Masukkan kode identifikasi"/></label><label class="plan-field"><span>Klasifikasi <b>*</b></span><select v-model="form.category_id" required><option value="" disabled>Pilih kategori</option><option v-for="option in categoryOptions" :key="option.id" :value="option.id">{{ option.name }}</option></select></label><label class="plan-field"><span>Wilayah / Area</span><input v-model="form.area" placeholder="Nama wilayah atau area"/></label><div class="plan-field plan-field--wide"><span>Periode rencana</span><div class="plan-period-range"><label><small>Mulai bulan</small><input v-model="form.period_start" type="month" aria-label="Bulan mulai periode rencana"/></label><span class="plan-period-separator">sampai</span><label><small>Akhir bulan</small><input v-model="form.period_end" type="month" :min="form.period_start || undefined" aria-label="Bulan akhir periode rencana"/></label></div><small class="plan-period-hint">Pilih bulan dan tahun mulai hingga bulan dan tahun berakhir.</small></div><label class="plan-field"><span>Status</span><select v-model="form.status"><option value="draft">Draft</option><option value="review">Review</option><option value="published">Published</option></select></label><label class="plan-field"><span>Sumber / Referensi</span><input v-model="form.source" placeholder="Nama sumber atau dokumen acuan"/></label><label class="plan-field plan-field--wide"><span>Dataset Geospasial</span><select v-model="form.dataset_id"><option value="">Tidak dihubungkan</option><option v-for="dataset in datasets" :key="dataset.id" :value="dataset.id">{{ dataset.name }} ({{ dataset.code }})</option></select></label><label class="plan-field plan-field--wide"><span>Layer Geospasial</span><select v-model="form.layer_id" :disabled="!form.dataset_id"><option value="">Tidak dihubungkan</option><option v-for="layer in layers" :key="layer.id" :value="layer.id">{{ layer.name }}</option></select></label><label class="plan-field plan-field--wide"><span>Dokumen Acuan</span><select v-model="form.document_id"><option value="">Tidak dihubungkan</option><option v-for="document in documents" :key="document.id" :value="document.id">{{ document.title }} — {{ document.status }}</option></select></label><label class="plan-field plan-field--wide"><span>Deskripsi</span><textarea v-model="form.description" rows="3" placeholder="Keterangan komponen rencana..."></textarea></label></div><div class="plan-form-note"><Info :size="14"/> Data akan disimpan ke database. Dokumen acuan, dataset, dan layer bersifat opsional. Hubungkan dokumen yang dikelola melalui modul Dokumen serta geometri dari Data Spasial bila tersedia.</div><footer><button type="button" class="plan-outline-btn" @click="modal = false">Batal</button><button type="submit" class="plan-primary-btn" :disabled="saving"><Save :size="14"/> {{ saving ? 'Menyimpan...' : 'Simpan Data' }}</button></footer></form></section></div></Transition>
 
     <Transition name="plan-modal"><div v-if="detail" class="plan-modal-backdrop" @click.self="detail = null"><section class="plan-modal-card plan-detail-card"><header><div><span class="plan-section-kicker">DETAIL {{ config.title }}</span><h3>{{ detail.name }}</h3><p>{{ detail.code }} · {{ detail.category }}</p></div><button class="plan-modal-close" @click="detail = null"><X :size="18"/></button></header><div class="plan-detail-grid"><div><small>Wilayah / Area</small><strong>{{ detail.area }}</strong></div><div><small>Periode</small><strong>{{ detail.periodLabel || detail.period || '—' }}</strong></div><div><small>Status</small><strong>{{ detail.status }}</strong></div><div><small>Pembaruan</small><strong>{{ detail.updated }}</strong></div><div class="wide"><small>Sumber / Dokumen Acuan</small><strong>{{ detail.source || 'Belum ditentukan' }}<span v-if="detail.document"> · {{ detail.document.title }}</span></strong></div><div class="wide"><small>Deskripsi</small><p>{{ detail.description || 'Tidak ada deskripsi.' }}</p></div></div><footer><button class="plan-outline-btn" @click="detail = null">Tutup</button><button class="plan-primary-btn" @click="editDetail"><Pencil :size="14"/> Ubah Data</button></footer></section></div></Transition>
 
