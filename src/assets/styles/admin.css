@@ -30,3 +30,34 @@
 @media(max-width:720px){.plan-intro-card{min-height:170px;padding:20px}.plan-intro-art{position:absolute;right:-30px;opacity:.2}.plan-intro-copy{max-width:100%}.plan-intro-copy h2{font-size:18px}.plan-stat-grid{gap:9px}.plan-stat-card{padding:12px}.plan-section-heading--table{flex-direction:column}.plan-toolbar-actions{width:100%}.plan-toolbar-actions button{flex:1}.plan-table-tools{align-items:flex-start;flex-direction:column}.plan-search{width:100%}.plan-table-footer{align-items:flex-start;flex-direction:column}.plan-relation-card{align-items:flex-start;flex-wrap:wrap}.plan-relation-card>div{min-width:calc(100% - 55px)}.plan-relation-card>button{margin-left:48px}.plan-form-grid{grid-template-columns:1fr}.plan-field--wide{grid-column:auto}.plan-modal-backdrop{align-items:start;padding:12px}.plan-modal-card{padding:17px}}
 @media(max-width:420px){.plan-stat-grid{grid-template-columns:1fr 1fr}.plan-stat-top{font-size:8px}.plan-stat-card>strong{font-size:22px}.plan-intro-tags{gap:8px;flex-direction:column}.plan-doc-card{align-items:flex-start;flex-wrap:wrap}.plan-doc-copy{min-width:calc(100% - 58px)}.plan-doc-card>.plan-outline-btn{margin-left:55px}.plan-detail-grid{grid-template-columns:1fr}.plan-detail-grid .wide{grid-column:auto}}
 @media(prefers-reduced-motion:reduce){.plan-modal-enter-active,.plan-modal-leave-active,.plan-toast-enter-active,.plan-toast-leave-active{transition:none}.plan-modal-card,.plan-confirm-card{transition:none}}
+
+
+/* Admin account dropdown */
+.admin-user-dropdown{position:relative;z-index:2}
+.admin-user-menu{min-height:44px;padding:4px 7px;border:1px solid transparent;border-radius:10px;background:transparent;color:inherit;text-align:left;cursor:pointer;transition:background .18s,border-color .18s}
+.admin-user-menu:hover,.admin-user-menu[aria-expanded="true"]{border-color:#e6edf5;background:#f7f9fc}
+.admin-user-menu .admin-user-chevron{transition:transform .18s}
+.admin-user-menu .admin-user-chevron.is-open{transform:rotate(180deg)}
+.admin-user-dropdown__panel{position:absolute;top:calc(100% + 12px);right:0;z-index:1300;width:238px;padding:9px;border:1px solid #e6ecf3;border-radius:12px;background:#fff;box-shadow:0 18px 45px rgba(24,48,80,.17)}
+.admin-user-dropdown__identity{display:flex;align-items:center;gap:10px;padding:9px 8px}
+.admin-user-dropdown__identity>span:last-child{display:grid;min-width:0;gap:4px}
+.admin-user-dropdown__identity strong{overflow:hidden;color:#263750;font-size:10px;text-overflow:ellipsis;white-space:nowrap}
+.admin-user-dropdown__identity small{overflow:hidden;color:#94a1b2;font-size:8px;text-overflow:ellipsis;white-space:nowrap;text-transform:capitalize}
+.admin-user-dropdown__divider{height:1px;margin:6px 0;background:#edf1f5}
+.admin-user-dropdown__item{display:flex;width:100%;align-items:center;gap:10px;padding:10px 9px;border:0;border-radius:8px;background:transparent;color:#586b85;font:inherit;font-size:10px;font-weight:750;text-align:left;text-decoration:none;cursor:pointer}
+.admin-user-dropdown__item:hover{background:#f2f6fb;color:#244d7d}
+.admin-user-dropdown__logout{color:#bd5551}
+.admin-user-dropdown__logout:hover{background:#fff2f1;color:#b43e39}
+.admin-dropdown-enter-active,.admin-dropdown-leave-active{transition:opacity .14s ease,transform .14s ease;transform-origin:top right}
+.admin-dropdown-enter-from,.admin-dropdown-leave-to{opacity:0;transform:translateY(-5px) scale(.98)}
+.plan-inline-retry{display:inline-flex;align-items:center;gap:5px;margin-left:8px;border:0;background:transparent;color:#315d98;font-size:inherit;font-weight:850;cursor:pointer}
+
+/* RTRW/RDTR: rentang periode rencana berbasis bulan dan tahun */
+.plan-period-range{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:end;gap:10px}
+.plan-period-range>label{display:grid;gap:5px;color:#7d8ba0;font-size:8px;font-weight:750}
+.plan-period-range>label input{min-width:0}
+.plan-period-separator{padding:0 0 11px;color:#8e9bad;font-size:8px;font-weight:750}
+.plan-period-hint{color:#9aa6b5;font-size:7px;font-weight:500}
+@media(max-width:420px){.plan-period-range{grid-template-columns:1fr}.plan-period-separator{padding:0;text-align:center}}
+
+.dm-spatial-category-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;padding:13px;border:1px solid #e8edf4;border-radius:10px;background:#fafbfd}.dm-spatial-category-options>label{display:grid;gap:7px;color:#596b83;font-size:9px;font-weight:800}.dm-spatial-category-options small{color:#96a3b4;font-size:8px;font-weight:500;line-height:1.5}.dm-category-scope-checks{display:flex;gap:18px;align-items:center;min-height:38px}.dm-category-scope-checks label,.dm-category-active{display:flex!important;align-items:center;gap:7px;color:#526780;font-size:9px;font-weight:700}.dm-category-scope-checks input,.dm-category-active input{width:14px!important;min-height:14px!important;accent-color:#315d91}.dm-spatial-category-options .dm-category-active{grid-column:1/-1}@media(max-width:600px){.dm-spatial-category-options{grid-template-columns:1fr}}
