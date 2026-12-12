@@ -17,7 +17,6 @@ const isPublicUser = computed(() => auth.hasRole('public'))
 const canOpenAdmin = computed(() => auth.roleSlugs.some(role => ['super-admin', 'admin', 'operator'].includes(role)))
 const links = [
   { label: 'Beranda', to: '/#beranda' },
-  { label: 'Pusat Pemerintahan', to: '/#wilayah' },
   { label: 'Peta Wilayah', to: '/webgis' },
   { label: 'Dokumen', to: '/dokumen' },
   { label: 'Berita', to: '/berita' },
