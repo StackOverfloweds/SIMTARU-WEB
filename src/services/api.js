@@ -46,7 +46,7 @@ api.interceptors.response.use(
     if (error.response?.status === 401 && !error.config?.skipAuthRedirect) {
       localStorage.removeItem('simtaru_access_token')
       localStorage.removeItem('simtaru_user')
-      if (window.location.pathname.startsWith('/admin')) window.location.assign('/login?expired=1')
+      if (window.location.pathname.startsWith('/a7k2')) window.location.assign('/q7m2?expired=1')
     }
     return Promise.reject(error)
   },
