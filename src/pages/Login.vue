@@ -66,7 +66,7 @@ function closeFeedback() {
         <label class="auth-label" for="identity">Username</label>
         <div class="auth-input-wrap" :class="{ 'has-error': errors.identity }"><UserRound :size="18"/><input id="identity" v-model="form.identity" type="text" autocomplete="username" placeholder="Masukkan username" @input="errors.identity = ''"/><span v-if="errors.identity" class="auth-input-error">!</span></div>
         <p v-if="errors.identity" class="auth-error-text">{{ errors.identity }}</p>
-        <div class="auth-label-row"><label class="auth-label" for="password">Password</label><a href="#bantuan" @click.prevent="feedback = { open:true, type:'info', title:'Butuh bantuan?', message:'Fitur pemulihan password akan tersedia setelah SIMTARU terhubung dengan backend.' }">Lupa password?</a></div>
+        <div class="auth-label-row"><label class="auth-label" for="password">Password</label><RouterLink to="/forgot-password">Lupa password?</RouterLink></div>
         <div class="auth-input-wrap" :class="{ 'has-error': errors.password }"><LockKeyhole :size="18"/><input id="password" v-model="form.password" :type="showPassword ? 'text' : 'password'" autocomplete="current-password" placeholder="Masukkan password" @input="errors.password = ''"/><button type="button" class="auth-eye" :aria-label="showPassword ? 'Sembunyikan password' : 'Tampilkan password'" @click="showPassword = !showPassword"><EyeOff v-if="showPassword" :size="18"/><Eye v-else :size="18"/></button></div>
         <p v-if="errors.password" class="auth-error-text">{{ errors.password }}</p>
         <label class="auth-check"><input v-model="form.remember" type="checkbox"/><span class="auth-checkmark"></span> Ingat saya</label>
