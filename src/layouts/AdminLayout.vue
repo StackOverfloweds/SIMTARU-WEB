@@ -1,11 +1,13 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, ref, onMounted, onUnmounted } from 'vue'
 import { useAuthStore } from '../stores/auth'
+import { adminNotificationApi } from '../services/simtaru'
+import { unwrap } from '../services/api'
 import { useRoute, useRouter, RouterLink, RouterView } from 'vue-router'
 import {
-  Layers3, LayoutDashboard, Map, Database, FileText, Users, Newspaper,
+  Layers3, LayoutDashboard, Map, Database, FileText, Users, Newspaper, ImagePlus,
   ClipboardList, ScrollText, Settings, MapPinned, ShieldCheck, ChevronLeft, ChevronRight, Tags, MessageSquareWarning,
-  Menu, X, Bell, Search, LogOut, ChevronDown, PanelLeftClose, PanelLeftOpen, UserRound,
+  Menu, X, Bell, LogOut, ChevronDown, PanelLeftClose, PanelLeftOpen, UserRound, Clock3,
 } from 'lucide-vue-next'
 
 const route = useRoute()
@@ -14,6 +16,9 @@ const auth = useAuthStore()
 const mobileOpen = ref(false)
 const collapsed = ref(false)
 const profileOpen = ref(false)
+const notificationOpen = ref(false)
+const notifications = ref([])
+let notificationPoller = null
 const navGroups = [
   { label: 'MENU UTAMA', items: [
     { label: 'Dashboard', icon: LayoutDashboard, to: '/admin/dashboard', name: 'admin.dashboard', permission: null },
@@ -32,6 +37,7 @@ const navGroups = [
     { label: 'Pengguna', icon: Users, to: '/admin/pengguna', name: 'admin.users', permission: 'users.view', superAdminOnly: true },
     { label: 'Role & Hak Akses', icon: ShieldCheck, to: '/admin/hak-akses', name: 'admin.permissions', permissionAll: ['roles.view', 'permissions.view'], superAdminOnly: true },
     { label: 'News', icon: Newspaper, to: '/admin/berita', name: 'admin.news', permission: 'news.view' },
+    { label: 'Background Beranda', icon: ImagePlus, to: '/admin/background-beranda', name: 'admin.hero-slides', permission: 'hero-slides.view' },
     { label: 'Complaint', icon: MessageSquareWarning, to: '/admin/pengaduan', name: 'admin.complaints', permission: 'complaints.view' },
     { label: 'Laporan', icon: ClipboardList, to: '/admin/laporan', name: 'admin.reports', permission: 'reports.view', unavailable: true },
   ]},
@@ -44,7 +50,7 @@ const pageTitle = computed(() => route.meta.title || 'Dashboard')
 const pageDescription = computed(() => route.meta.description || 'Ringkasan dan pemantauan sistem informasi tata ruang.')
 const canSeeNavItem = (item) => {
   // Super Admin dibatasi hanya ke Pengguna, Role & Hak Akses, dan Audit Log.
-  if (auth.isSuperAdmin) return item.superAdminOnly === true
+  if (auth.isSuperAdmin) return item.superAdminOnly === true || item.name === 'admin.hero-slides'
   // Menu yang belum tersedia atau tidak diizinkan tidak ditampilkan sama sekali.
   if (item.unavailable || item.superAdminOnly) return false
   if (item.permissionAll) return auth.canAll(item.permissionAll)
@@ -62,10 +68,65 @@ const initials = computed(() => displayName.value.split(' ').slice(0,2).map(part
 function navigate(to) { mobileOpen.value = false; profileOpen.value = false; router.push(to) }
 function toggleProfileMenu() { profileOpen.value = !profileOpen.value }
 function closeProfileMenu() { profileOpen.value = false }
+function closeNotificationMenu() { notificationOpen.value = false }
+const notificationCount = computed(() => notifications.value.length)
+const notificationIcon = (module) => {
+  if (/spasial|rtrw|rdtr|layer|tematik/i.test(module)) return Database
+  if (/berita/i.test(module)) return Newspaper
+  if (/background/i.test(module)) return ImagePlus
+  return FileText
+}
+const notificationTime = (value) => {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return 'Baru saja'
+  const seconds = Math.max(0, Math.floor((Date.now() - date.getTime()) / 1000))
+  return seconds < 60 ? `${seconds} dtk lalu` : `${Math.floor(seconds / 60)} mnt lalu`
+}
+async function loadNotifications() {
+  if (!auth.isAuthenticated) return
+  try {
+    const response = await adminNotificationApi.list()
+    const payload = unwrap(response)
+    notifications.value = Array.isArray(payload?.items) ? payload.items : []
+  } catch (error) {
+    // Notifikasi bersifat tambahan; kegagalannya tidak boleh mengganggu dashboard.
+    console.warn('Gagal memuat notifikasi SIMTARU:', error)
+  }
+}
+function toggleNotifications() {
+  notificationOpen.value = !notificationOpen.value
+  if (notificationOpen.value) loadNotifications()
+}
+function notificationDestination(item) {
+  const module = String(item.module || '').toLowerCase()
+  if (module.includes('spasial')) return '/admin/data-spasial'
+  if (module.includes('rtrw')) return '/admin/rtrw'
+  if (module.includes('rdtr')) return '/admin/rdtr'
+  if (module.includes('tematik')) return '/admin/data-tematik'
+  if (module.includes('layer')) return '/admin/layers'
+  if (module.includes('dokumen')) return '/admin/dokumen'
+  if (module.includes('berita')) return '/admin/berita'
+  if (module.includes('background')) return '/admin/background-beranda'
+  if (module.includes('pengaduan')) return '/admin/pengaduan'
+  if (module.includes('kategori')) return '/admin/kategori'
+  return '/admin/dashboard'
+}
+function openNotification(item) {
+  closeNotificationMenu()
+  navigate(notificationDestination(item))
+}
 async function signOut() {
   closeProfileMenu()
+  closeNotificationMenu()
   try { await auth.logout() } finally { router.replace('/login') }
 }
+onMounted(() => {
+  loadNotifications()
+  notificationPoller = window.setInterval(loadNotifications, 12000)
+})
+onUnmounted(() => {
+  if (notificationPoller) window.clearInterval(notificationPoller)
+})
 </script>
 <template>
   <div class="admin-shell" :class="{ 'admin-shell--collapsed': collapsed }">
@@ -94,8 +155,28 @@ async function signOut() {
       <header class="admin-topbar">
         <div class="admin-topbar__left"><button class="admin-mobile-menu" aria-label="Buka menu" @click="mobileOpen = true"><Menu :size="20"/></button><div class="admin-breadcrumb"><span>SIMTARU</span><ChevronRight :size="13"/><strong>{{ pageTitle }}</strong></div></div>
         <div class="admin-topbar__right" @click="closeProfileMenu">
-          <div class="admin-search"><Search :size="16"/><input placeholder="Cari menu atau data..." aria-label="Cari menu atau data"/><kbd>⌘ K</kbd></div>
-          <button class="admin-icon-btn" aria-label="Notifikasi"><Bell :size="18"/><i></i></button>
+          <div class="admin-notification" @click.stop @keydown.esc="closeNotificationMenu">
+            <button class="admin-icon-btn admin-notification__trigger" type="button" :aria-expanded="notificationOpen" aria-haspopup="dialog" aria-label="Buka notifikasi" @click="toggleNotifications">
+              <Bell :size="18"/>
+              <span v-if="notificationCount" class="admin-notification__badge">{{ notificationCount > 99 ? '99+' : notificationCount }}</span>
+            </button>
+            <Transition name="admin-dropdown">
+              <section v-if="notificationOpen" class="admin-notification__panel" aria-label="Notifikasi aktivitas">
+                <header class="admin-notification__header">
+                  <div><strong>Notifikasi</strong><small>Aktivitas admin · tersimpan 5 menit</small></div>
+                  <span>{{ notificationCount }}</span>
+                </header>
+                <div v-if="notifications.length" class="admin-notification__list">
+                  <button v-for="item in notifications" :key="item.id" type="button" class="admin-notification__item" @click="openNotification(item)">
+                    <span class="admin-notification__icon"><component :is="notificationIcon(item.module)" :size="16"/></span>
+                    <span class="admin-notification__copy"><strong>{{ item.title }}</strong><small>{{ item.message }}</small><em><Clock3 :size="11"/> {{ notificationTime(item.created_at) }} · {{ item.module }}</em></span>
+                  </button>
+                </div>
+                <div v-else class="admin-notification__empty"><Bell :size="22"/><strong>Belum ada aktivitas</strong><small>Aktivitas CRUD admin akan muncul di sini.</small></div>
+                <footer class="admin-notification__footer">Notifikasi terhapus otomatis setelah 5 menit.</footer>
+              </section>
+            </Transition>
+          </div>
           <div class="admin-user-dropdown" @click.stop @keydown.esc="closeProfileMenu">
             <button
               class="admin-user-menu"

@@ -4,6 +4,8 @@ import FoundationPreview from '../pages/FoundationPreview.vue'
 import ComingSoon from '../pages/ComingSoon.vue'
 import Login from '../pages/Login.vue'
 import Register from '../pages/Register.vue'
+import ForgotPassword from '../pages/ForgotPassword.vue'
+import ResetPassword from '../pages/ResetPassword.vue'
 import AdminLayout from '../layouts/AdminLayout.vue'
 import AdminDashboard from '../pages/admin/AdminDashboard.vue'
 import AdminGuide from '../pages/admin/AdminGuide.vue'
@@ -19,6 +21,7 @@ import PublicDocuments from '../pages/PublicDocuments.vue'
 import ThematicData from '../pages/admin/ThematicData.vue'
 import PermissionManagement from '../pages/admin/PermissionManagement.vue'
 import AdminUsers from '../pages/admin/AdminUsers.vue'
+import HeroSlideManagement from '../pages/admin/HeroSlideManagement.vue'
 import PublicProfile from '../pages/PublicProfile.vue'
 import MyAccountProfile from '../pages/account/MyAccountProfile.vue'
 import { useAuthStore } from '../stores/auth'
@@ -49,6 +52,8 @@ const router = createRouter({
     { path: '/foundation-preview', name: 'foundation.preview', component: FoundationPreview },
     { path: '/login', name: 'auth.login', component: Login, meta: { layout: 'auth', guestOnly: true } },
     { path: '/register', name: 'auth.register', component: Register, meta: { layout: 'auth', guestOnly: true } },
+    { path: '/forgot-password', name: 'auth.forgot-password', component: ForgotPassword, meta: { layout: 'auth', guestOnly: true } },
+    { path: '/reset-password', name: 'auth.reset-password', component: ResetPassword, meta: { layout: 'auth', guestOnly: true } },
     { path: '/akun/profil', name: 'account.profile', component: MyAccountProfile, meta: { layout: 'public', requiresAuth: true } },
     {
       path: '/admin', component: AdminLayout, meta: { layout: 'admin', requiresAuth: true, adminOnly: true },
@@ -57,6 +62,7 @@ const router = createRouter({
         { path: 'dashboard', name: 'admin.dashboard', component: AdminDashboard, meta: { title: 'Dashboard', description: 'Ringkasan dan pemantauan sistem informasi tata ruang.', requiresAuth: true } },
         { path: 'panduan', name: 'admin.guide', component: AdminGuide, meta: { title: 'Pusat Bantuan & Panduan', description: 'Tujuan, tutorial, dan panduan penggunaan setiap fitur administrasi SIMTARU.' } },
         { path: 'data-spasial', name: 'admin.spatial', component: DataManagement, meta: { title: 'Data Spasial', description: 'Kelola dataset geospasial, metadata, dan pembaruan informasi spasial.', dataModule: 'spatial', permission: 'gis.datasets.view' } },
+        { path: 'background-beranda', name: 'admin.hero-slides', component: HeroSlideManagement, meta: { title: 'Background Beranda', description: 'Kelola foto slideshow pada hero halaman publik SIMTARU.', permission: 'hero-slides.view' } },
         { path: 'berita', name: 'admin.news', component: DataManagement, meta: { title: 'News', description: 'Kelola berita, informasi kegiatan, dan publikasi SIMTARU.', dataModule: 'news', permission: 'news.view' } },
         { path: 'dokumen', name: 'admin.documents', component: DataManagement, meta: { title: 'Document', description: 'Kelola dokumen tata ruang, status publikasi, dan verifikasi berkas.', dataModule: 'documents', permission: 'documents.view' } },
         { path: 'kategori', name: 'admin.categories', component: DataManagement, meta: { title: 'Category', description: 'Kelola klasifikasi untuk data spasial, berita, dokumen, dan layanan.', dataModule: 'categories', permission: 'gis.categories.view' } },
@@ -84,7 +90,7 @@ router.beforeEach(async (to) => {
     return { name: 'auth.login', query: { redirect: to.fullPath } }
   }
   if (to.meta.adminOnly && auth.isAuthenticated && !auth.roleSlugs.some(role => ['super-admin', 'admin', 'operator'].includes(role))) return { name: 'public.home', query: { denied: '1' } }
-  const superAdminAllowedRoutes = ['admin.users', 'admin.permissions', 'admin.audit', 'admin.guide']
+  const superAdminAllowedRoutes = ['admin.users', 'admin.permissions', 'admin.audit', 'admin.guide', 'admin.hero-slides']
   if (auth.isSuperAdmin && to.matched.some(record => record.meta.adminOnly) && !superAdminAllowedRoutes.includes(to.name)) return { name: 'admin.users' }
   if (to.meta.superAdminOnly && auth.isAuthenticated && !auth.isSuperAdmin) return { name: 'admin.dashboard', query: { denied: 'super-admin' } }
   if (to.meta.guestOnly && auth.isAuthenticated) {

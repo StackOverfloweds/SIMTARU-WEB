@@ -3,8 +3,17 @@ import api from './api'
 // Endpoint map mengikuti routes/api.php yang diberikan.
 // API_BASE_URL default: http://127.0.0.1:8000/api/v1
 export const simtaruApi = {
+  heroSlides: {
+    publicList: () => api.get('/public/hero-slides'),
+    list: () => api.get('/hero-slides'),
+    create: (payload) => api.post('/hero-slides', payload),
+    update: (id, payload) => api.post(`/hero-slides/${id}`, payload),
+    remove: (id) => api.delete(`/hero-slides/${id}`),
+  },
   auth: {
     login: (payload) => api.post('/auth/login', payload),
+    requestPasswordReset: (payload) => api.post('/auth/forgot-password', payload, { skipAuthRedirect: true }),
+    resetPassword: (payload) => api.post('/auth/reset-password', payload, { skipAuthRedirect: true }),
     register: (payload) => api.post('/auth/register', payload),
     me: () => api.get('/auth/me'),
     // Route closure di dalam prefix auth + path /auth/permissions.
@@ -157,4 +166,10 @@ export const simtaruApi = {
     update: (id, payload) => api.put(`/complaint-word-filters/${id}`, payload),
     remove: (id) => api.delete(`/complaint-word-filters/${id}`),
   },
+}
+
+
+// Aktivitas CRUD admin yang berlaku selama lima menit.
+export const adminNotificationApi = {
+  list: () => api.get('/notifications', { skipGlobalLoading: true }),
 }
