@@ -19,6 +19,10 @@ const profileOpen = ref(false)
 const notificationOpen = ref(false)
 const notifications = ref([])
 let notificationPoller = null
+let previousNotificationIds = new Set()
+let notificationsInitialized = false
+const latestNotification = ref(null)
+let latestNotificationTimer = null
 const navGroups = [
   { label: 'MENU UTAMA', items: [
     { label: 'Dashboard', icon: LayoutDashboard, to: '/admin/dashboard', name: 'admin.dashboard', permission: null },
@@ -87,7 +91,19 @@ async function loadNotifications() {
   try {
     const response = await adminNotificationApi.list()
     const payload = unwrap(response)
-    notifications.value = Array.isArray(payload?.items) ? payload.items : []
+    const incoming = Array.isArray(payload?.items) ? payload.items : []
+    const incomingIds = new Set(incoming.map((item) => String(item.id)))
+    const newest = notificationsInitialized
+      ? incoming.find((item) => !previousNotificationIds.has(String(item.id)))
+      : null
+    if (newest) {
+      latestNotification.value = newest
+      if (latestNotificationTimer) window.clearTimeout(latestNotificationTimer)
+      latestNotificationTimer = window.setTimeout(() => { latestNotification.value = null }, 5000)
+    }
+    previousNotificationIds = incomingIds
+    notificationsInitialized = true
+    notifications.value = incoming
   } catch (error) {
     // Notifikasi bersifat tambahan; kegagalannya tidak boleh mengganggu dashboard.
     console.warn('Gagal memuat notifikasi SIMTARU:', error)
@@ -122,14 +138,21 @@ async function signOut() {
 }
 onMounted(() => {
   loadNotifications()
-  notificationPoller = window.setInterval(loadNotifications, 12000)
+  notificationPoller = window.setInterval(loadNotifications, 2000)
+  document.addEventListener('visibilitychange', handleNotificationVisibility)
 })
+function handleNotificationVisibility() {
+  if (document.visibilityState === 'visible') loadNotifications()
+}
 onUnmounted(() => {
   if (notificationPoller) window.clearInterval(notificationPoller)
+  document.removeEventListener('visibilitychange', handleNotificationVisibility)
+  if (latestNotificationTimer) window.clearTimeout(latestNotificationTimer)
 })
 </script>
 <template>
   <div class="admin-shell" :class="{ 'admin-shell--collapsed': collapsed }">
+    <Transition name="admin-notification-toast"><div v-if="latestNotification" class="admin-live-toast" role="status" aria-live="polite"><span class="admin-live-toast__icon"><Bell :size="17"/></span><span><strong>{{ latestNotification.title }}</strong><small>{{ latestNotification.message }}</small></span><button type="button" aria-label="Tutup notifikasi" @click="latestNotification = null"><X :size="15"/></button></div></Transition>
     <Transition name="admin-mobile-shade"><button v-if="mobileOpen" class="admin-mobile-shade" aria-label="Tutup menu" @click="mobileOpen = false"></button></Transition>
     <aside class="admin-sidebar" :class="{ 'admin-sidebar--mobile-open': mobileOpen }">
       <div class="admin-sidebar__brand">
