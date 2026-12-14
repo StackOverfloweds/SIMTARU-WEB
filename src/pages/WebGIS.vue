@@ -10,7 +10,11 @@ const mapElement = ref(null)
 const map = ref(null)
 const datasets = ref([])
 const planItems = ref([])
+const thematicItems = ref([])
+const thematicLoadError = ref('')
 const planCategoryFilter = ref('Semua')
+const selectedPlanType = ref(null)
+const fieldAliasMap = ref({})
 const layerItems = ref([])
 const activeLayers = ref({})
 const loading = ref(false)
@@ -33,8 +37,9 @@ let resizeObserver
 
 const planCategoryOptions = computed(() => ['Semua', ...new Set(planItems.value.map(plan => plan.category).filter(Boolean))])
 const filteredPlans = computed(() => planItems.value.filter(plan => {
+  const typeMatch = !selectedPlanType.value || String(plan.plan_type || '').toLowerCase() === selectedPlanType.value
   const categoryMatch = planCategoryFilter.value === 'Semua' || plan.category === planCategoryFilter.value
-  return categoryMatch
+  return typeMatch && categoryMatch
 }))
 const planCategoryLabel = category => ({
   'Pola Ruang': 'Pola Ruang',
@@ -52,11 +57,17 @@ const propertyLabels = {
   KODEWP: 'Kode wilayah perencanaan', KODSWP: 'Kode subwilayah perencanaan', KODBLK: 'Kode blok',
   ORDE01: 'Kode klasifikasi 1', ORDE02: 'Kode klasifikasi 2', REMARK: 'Keterangan', SBDATA: 'Sumber data',
   STSJRN: 'Status jaringan', WADMKK: 'Kabupaten/Kota', WADMPR: 'Provinsi',
+  CAGBUD: 'Kawasan Cagar Budaya', HANKAM: 'Kawasan Pertahanan dan Keamanan',
+  RESAIR: 'Kawasan Resapan Air', KSMPDN: 'Kawasan Sempadan',
+  KKARST: 'Kawasan Karst', PTBGMB: 'Kawasan Pertambangan Mineral dan Batubara',
+  MGRSAT: 'Kawasan Migrasi Satwa', RDBUMI: 'Ruang Dalam Bumi',
+  DLKPEL: 'Daerah Lingkungan Kepentingan Pelabuhan', BPALUR: 'Bagan Pemisah Alur',
+  KPEKLT: 'Kawasan Perlindungan Ekosistem Laut', APKINT: 'Area Perjanjian Kerja Sama Internasional',
   Shape_Length: 'Panjang geometri', Shape_Area: 'Luas geometri',
 }
 const propertyGroups = [
   { title: 'Informasi objek', keys: ['NAMOBJ', 'name', 'feature_code', 'source_fid'] },
-  { title: 'Klasifikasi pola ruang', keys: ['JNSRPR', 'NAMZON', 'KODZON', 'NAMSZN', 'KODSZN', 'KODEWP', 'KODSWP', 'KODBLK'] },
+  { title: 'Klasifikasi pola ruang', keys: ['NAMZON', 'KODEWP', 'KODSWP', 'KODBLK'] },
   { title: 'Klasifikasi struktur ruang', keys: ['JNSRSR', 'ORDE01', 'ORDE02', 'STSJRN', 'REMARK'] },
   { title: 'Wilayah administratif', keys: ['WADMKK', 'WADMPR'] },
   { title: 'Sumber dan geometri', keys: ['SBDATA', 'Shape_Length', 'Shape_Area'] },
@@ -64,15 +75,16 @@ const propertyGroups = [
 const identifyGroups = computed(() => {
   const properties = selectedFeature.value?.properties || {}
   const used = new Set()
+  const hiddenFields = new Set(['JNSRPR', 'KODZON', 'NAMSZN', 'KODSZN'])
   const groups = propertyGroups.map(group => ({
     ...group,
     items: group.keys
       .filter(key => Object.prototype.hasOwnProperty.call(properties, key) && properties[key] !== null && properties[key] !== '')
-      .map(key => { used.add(key); return { key, label: propertyLabels[key] || key, value: formatPropertyValue(properties[key]) } }),
+      .map(key => { used.add(key); return { key, label: fieldAliasMap.value[key] || propertyLabels[key] || key, value: formatPropertyValue(properties[key]) } }),
   })).filter(group => group.items.length)
   const otherItems = Object.entries(properties)
-    .filter(([key, value]) => !used.has(key) && value !== null && value !== '')
-    .map(([key, value]) => ({ key, label: propertyLabels[key] || key, value: formatPropertyValue(value) }))
+    .filter(([key, value]) => !used.has(key) && !hiddenFields.has(key) && value !== null && value !== '')
+    .map(([key, value]) => ({ key, label: fieldAliasMap.value[key] || propertyLabels[key] || key, value: formatPropertyValue(value) }))
   if (otherItems.length) groups.push({ title: 'Informasi lainnya', items: otherItems })
   return groups
 })
@@ -113,7 +125,28 @@ function makeLeafletLayer(layer, index) {
   const color = config.color || config.strokeColor || palette[index % palette.length]
   const fillColor = config.fillColor || color
   const weight = Number(config.weight ?? config.strokeWidth ?? 2)
-  const fillOpacity = Number(config.fillOpacity ?? 0.24)
+  const fillOpacity = Number(config.fillOpacity ?? 0.68)
+  const styleForFeature = feature => {
+    const properties = feature?.properties || {}
+    const candidates = config.attributeCandidates || Object.keys(config.rulesByAttribute || {})
+    let resolved = null
+    for (const key of candidates) {
+      const actualKey = Object.keys(properties).find(name => name.toUpperCase() === String(key).toUpperCase())
+      const raw = actualKey ? properties[actualKey] : properties[key]
+      if (raw === undefined || raw === null) continue
+      const rawCode = String(raw).trim().toUpperCase()
+      const code = rawCode.replace(/[\\s_\\-\\/]+/g, ' ')
+      const rules = config.rulesByAttribute?.[key]
+        || config.rulesByAttribute?.[String(key).toUpperCase()]
+        || {}
+      resolved = rules[rawCode] || rules[code]
+        || (key === config.attribute ? (config.rules?.[rawCode] || config.rules?.[code]) : null)
+      if (resolved) break
+    }
+    // If the GDB stores coded domain values, use the exact numeric code map.
+    resolved = resolved || color
+    return { color: resolved, weight, opacity: 0.92, fillColor: resolved, fillOpacity }
+  }
   const featureCollection = {
     type: 'FeatureCollection',
     features: (layer.geojson?.features || []).filter(validFeature),
@@ -123,36 +156,41 @@ function makeLeafletLayer(layer, index) {
     style: feature => {
       const type = feature?.geometry?.type || ''
       const isPolygon = type.includes('Polygon')
+      const resolved = styleForFeature(feature)
       return {
-        color,
-        weight: 2,
-        opacity: 0.9,
-        fillColor: color,
-        fillOpacity: isPolygon ? 0.24 : 0.12,
+        ...resolved,
+        color: isPolygon ? '#56616B' : resolved.color,
+        weight: isPolygon ? 0.55 : resolved.weight,
+        opacity: isPolygon ? 0.62 : resolved.opacity,
+        fillOpacity: isPolygon ? Math.min(resolved.fillOpacity, 0.68) : 0.12,
         lineCap: 'round',
         lineJoin: 'round',
       }
     },
-    pointToLayer: (_feature, latlng) => L.circleMarker(latlng, {
-      renderer: canvasRenderer.value,
-      radius: 4,
-      color: '#ffffff',
-      weight: 1,
-      fillColor: color,
-      fillOpacity: 0.95,
-    }),
+    pointToLayer: (feature, latlng) => {
+      const resolved = styleForFeature(feature)
+      return L.circleMarker(latlng, { renderer: canvasRenderer.value, radius: Number(config.radius || 4), color: '#ffffff', weight: 1, fillColor: resolved.fillColor, fillOpacity: 0.95 })
+    },
     onEachFeature: (feature, featureLayer) => {
       featureLayer.on('click', () => {
-        selectedFeature.value = {
-          layerName: layer.name,
-          geometryType: feature.geometry?.type || 'Unknown',
-          properties: feature.properties || {},
-        }
-        activePanel.value = 'identify'
+        selectFeature(layer, feature)
       })
     },
   })
   return group
+}
+
+async function selectFeature(layer, feature) {
+  selectedFeature.value = { layerId: layer.id, layerName: layer.name, geometryType: feature.geometry?.type || 'Unknown', properties: feature.properties || {} }
+  activePanel.value = 'identify'
+  fieldAliasMap.value = {}
+  try {
+    const response = await simtaruApi.gis.publicLayerFields(layer.id, { per_page: 200 })
+    const fields = getRows(response)
+    fieldAliasMap.value = Object.fromEntries(fields.filter(field => field?.name && field?.alias).map(field => [field.name, field.alias]))
+  } catch (error) {
+    console.warn('[SIMTARU WebGIS] Alias field tidak dapat dimuat', error)
+  }
 }
 
 async function fetchLayerGeoJson(layer) {
@@ -211,6 +249,63 @@ async function toggleLayer(layer) {
   await showLayer(layer)
 }
 
+async function toggleThematicLayer(thematic) {
+  const layerId = thematic.layer?.id || thematic.layer_id
+  if (!layerId) {
+    mapError.value = `Data tematik ${thematic.name} belum memiliki relasi layer.`
+    return
+  }
+
+  // Jangan membuat checkbox nonaktif hanya karena layer belum masuk ke katalog
+  // dataset awal. Ambil detail layer publik berdasarkan relasi layer_id.
+  let layer = layerItems.value.find(item => String(item.id) === String(layerId))
+  if (!layer) {
+    try {
+      const response = await simtaruApi.gis.publicLayer(layerId)
+      const payload = unwrap(response)
+      // Endpoint SpatialLayerController@show mengembalikan struktur:
+      // { success, data: { layer: { id, ... }, dataset: { ... } } }.
+      // unwrap() sudah mengambil response.data.data, sehingga objek layer
+      // berada pada payload.layer, bukan payload.data.
+      const row = payload?.layer
+        ?? payload?.data?.layer
+        ?? payload?.data
+        ?? payload
+      if (!row?.id) {
+        console.error('[SIMTARU WebGIS] format detail layer tidak dikenali', response)
+        throw new Error('Respons detail layer publik tidak memuat objek layer.')
+      }
+      layer = {
+        ...row,
+        id: row.id,
+        name: row.name || row.layer_name || thematic.layer?.name || thematic.name || `Layer ${layerId}`,
+        datasetName: row.dataset?.name || thematic.dataset?.name || 'Dataset GIS',
+        linkedPlans: [],
+        linkedThematics: [thematic],
+        geojson: null,
+        geojsonLoaded: false,
+        geojsonLoading: false,
+        featureCount: 0,
+        loadError: '',
+      }
+      layerItems.value = [...layerItems.value, layer]
+      activeLayers.value = { ...activeLayers.value, [String(layer.id)]: false }
+    } catch (error) {
+      mapError.value = apiMessage(error, `Layer ${thematic.layer?.name || layerId} tidak dapat diakses melalui WebGIS publik.`)
+      console.error('[SIMTARU WebGIS] detail layer tematik gagal dimuat', layerId, error)
+      return
+    }
+  }
+
+  await toggleLayer(layer)
+  if (activeLayers.value[String(layer.id)]) {
+    await nextTick()
+    const drawn = geoLayers.get(String(layer.id))
+    const bounds = drawn?.getBounds?.()
+    if (bounds?.isValid()) map.value?.fitBounds(bounds.pad(0.12), { maxZoom: 15 })
+  }
+}
+
 async function togglePlanLayer(plan) {
   const layerId = plan.layer?.id
   if (!layerId) return
@@ -245,26 +340,31 @@ async function loadGis({ refresh = false } = {}) {
         layer.loadError = ''
       })
     }
-    const [datasetResponse, planResponse] = await Promise.all([
+    const [datasetResponse, planResponse, thematicResult] = await Promise.all([
       simtaruApi.gis.publicDatasets({ per_page: 100, status: 'imported' }),
       simtaruApi.gis.publicPlans({ per_page: 100 }),
+      simtaruApi.gis.publicThematicData({ per_page: 100 }).then(response => ({ response, error: null })).catch(error => ({ response: null, error })),
     ])
     const datasetRows = getRows(datasetResponse)
     datasets.value = datasetRows
     planItems.value = getRows(planResponse)
+    thematicItems.value = getRows(thematicResult.response).filter(item => String(item.status || '').toLowerCase() === 'published')
+    thematicLoadError.value = thematicResult.error ? apiMessage(thematicResult.error, 'Katalog Data Tematik publik belum tersedia.') : ''
     const collected = []
     for (const dataset of datasetRows) {
       const layers = getRows(await simtaruApi.gis.publicLayers(dataset.id, { per_page: 100 }))
       for (const layer of layers) {
         const linkedPlans = planItems.value.filter(plan => String(plan.layer?.id || '') === String(layer.id))
-        // Halaman publik hanya memuat layer yang terhubung ke rencana berstatus published.
-        if (!linkedPlans.length) continue
+        const linkedThematics = thematicItems.value.filter(item => String(item.layer?.id || item.layer_id || '') === String(layer.id))
+        // Pertahankan layer RTRW/RDTR dan tambahkan layer yang direferensikan Data Tematik Published.
+        if (!linkedPlans.length && !linkedThematics.length) continue
         collected.push({
           ...layer,
           id: layer.id,
           name: layer.name || layer.layer_name || `Layer ${layer.id}`,
           datasetName: dataset.name || dataset.title || 'Dataset GIS',
           linkedPlans,
+          linkedThematics,
           geojson: null,
           geojsonLoaded: false,
           geojsonLoading: false,
@@ -279,7 +379,7 @@ async function loadGis({ refresh = false } = {}) {
     activeLayers.value = states
     await nextTick()
     if (collected.length) await showLayer(collected[0])
-    if (!collected.length) mapError.value = 'Belum ada layer rencana tata ruang yang dipublikasikan untuk ditampilkan.'
+    if (!collected.length) mapError.value = 'Belum ada layer rencana tata ruang atau Data Tematik Published yang tersedia untuk ditampilkan.'
   } catch (error) {
     mapError.value = apiMessage(error, 'Gagal mengambil dataset dan layer GIS.')
     console.error('[SIMTARU WebGIS] loadGis error', error)
@@ -313,17 +413,12 @@ async function searchFeatures() {
   }
 }
 
-function focusSearchResult(result) {
+async function focusSearchResult(result) {
   const feature = result.feature
   const group = L.geoJSON(feature)
   const bounds = group.getBounds()
   if (bounds.isValid()) map.value?.fitBounds(bounds.pad(0.25), { maxZoom: 16 })
-  selectedFeature.value = {
-    layerName: result.layer.name,
-    geometryType: feature.geometry?.type || 'Unknown',
-    properties: feature.properties || {},
-  }
-  activePanel.value = 'identify'
+  await selectFeature(result.layer, feature)
   if (activeLayers.value[result.layer.id]) {
     const drawn = geoLayers.get(String(result.layer.id))
     if (drawn && map.value?.hasLayer(drawn)) {
@@ -472,7 +567,7 @@ onBeforeUnmount(() => {
       <div class="webgis-map-topbar">
         <div class="webgis-map-title">
           <span class="webgis-map-title-icon"><MapPinned :size="18"/></span>
-          <span><strong>WebGIS Kabupaten Kutai Barat</strong><small>{{ planItems.length }} rencana dipublikasikan · {{ loadedFeatures.toLocaleString('id-ID') }} objek dimuat</small></span>
+          <span><strong>WebGIS Kabupaten Kutai Barat</strong><small>{{ planItems.length }} rencana · {{ thematicItems.length }} data tematik · {{ loadedFeatures.toLocaleString('id-ID') }} objek dimuat</small></span>
         </div>
         <div class="webgis-map-top-actions">
           <input v-model="featureSearch" class="webgis-top-search" placeholder="Cari objek / atribut..." @keyup.enter="searchFeatures"/>
@@ -503,15 +598,25 @@ onBeforeUnmount(() => {
           <div class="simtaru-map-attribution">WebGIS SIMTARU</div>
         </div>
 
-        <aside class="webgis-panel">
+        <div v-if="!selectedPlanType" class="webgis-plan-type-backdrop">
+        <section class="webgis-plan-type-dialog" role="dialog" aria-modal="true" aria-labelledby="webgis-plan-type-title">
+          <span class="webgis-plan-type-eyebrow">PILIH JENIS RENCANA</span>
+          <h3 id="webgis-plan-type-title">Peta Tata Ruang Kutai Barat</h3>
+          <p>Pilih jenis rencana tata ruang yang ingin Anda jelajahi.</p>
+          <div class="webgis-plan-type-options">
+            <button type="button" @click="selectedPlanType = 'rtrw'; planCategoryFilter = 'Semua'"><span class="webgis-plan-type-icon"><Layers3 :size="22"/></span><strong>RTRW</strong><small>Rencana Tata Ruang Wilayah Kabupaten</small></button>
+            <button type="button" @click="selectedPlanType = 'rdtr'; planCategoryFilter = 'Semua'"><span class="webgis-plan-type-icon"><MapPinned :size="22"/></span><strong>RDTR</strong><small>Rencana Detail Tata Ruang</small></button>
+          </div>
+        </section>
+      </div>
+      <aside class="webgis-panel">
           <div class="webgis-panel-tabs">
             <button :class="{ active: activePanel === 'layers' }" @click="activePanel = 'layers'"><Layers3 :size="15"/> Layer</button>
-            <button :class="{ active: activePanel === 'identify' }" @click="activePanel = 'identify'"><Info :size="15"/> Identifikasi</button>
           </div>
           <div class="webgis-panel-content">
             <template v-if="activePanel === 'layers'">
-              <div class="webgis-panel-heading"><div><strong>Rencana Tata Ruang</strong><small>{{ planItems.length }} rencana yang telah dipublikasikan</small></div></div>
-              <div v-if="planItems.length" class="webgis-plan-filters">
+              <div class="webgis-panel-heading"><div><strong>{{ selectedPlanType === 'rdtr' ? 'Rencana Detail Tata Ruang (RDTR)' : 'Rencana Tata Ruang Wilayah (RTRW)' }}</strong><small>{{ filteredPlans.length }} rencana yang telah dipublikasikan</small></div></div>
+              <button type="button" class="webgis-plan-switch" @click="selectedPlanType = null">Ganti jenis peta</button><div v-if="planItems.length" class="webgis-plan-filters">
                 <button v-for="category in planCategoryOptions" :key="category" :class="{ active: planCategoryFilter === category }" @click="planCategoryFilter = category">{{ category === 'Semua' ? 'Semua' : planCategoryLabel(category) }}</button>
               </div>
               <div v-if="filteredPlans.length" class="webgis-plan-items">
@@ -521,6 +626,15 @@ onBeforeUnmount(() => {
                 </label>
               </div>
               <p v-else class="webgis-plan-empty">Belum ada rencana published untuk kategori ini.</p>
+
+              <div class="webgis-panel-heading webgis-panel-heading--layers"><div><strong>Informasi Wilayah</strong><small>{{ thematicItems.length }} data tematik yang telah dipublikasikan</small></div></div>
+              <div v-if="thematicItems.length" class="webgis-plan-items">
+                <label v-for="thematic in thematicItems" :key="thematic.id" class="webgis-plan-item" :class="{ unavailable: !(thematic.layer?.id || thematic.layer_id) }">
+                  <input type="checkbox" :checked="!!activeLayers[String(thematic.layer?.id || thematic.layer_id)]" :disabled="!(thematic.layer?.id || thematic.layer_id)" @change="toggleThematicLayer(thematic)"/>
+                  <span><strong>{{ thematic.name }}</strong><small>{{ thematic.category }}<template v-if="thematic.year"> · {{ thematic.year }}</template></small><small v-if="thematic.source">Sumber: {{ thematic.source }}</small><small v-if="thematic.layer">Layer: {{ thematic.layer.name }}</small><small v-else class="webgis-plan-unlinked">Belum terhubung ke layer publik</small></span>
+                </label>
+              </div>
+              <p v-else class="webgis-plan-empty">{{ thematicLoadError || 'Belum ada Data Tematik yang dipublikasikan.' }}</p>
               <div v-if="featureSearchResults.length" class="webgis-feature-search-results">
                 <strong>Hasil pencarian objek ({{ featureSearchResults.length }})</strong>
                 <button v-for="(result, index) in featureSearchResults" :key="`${result.layer.id}-${result.feature.id || index}`" @click="focusSearchResult(result)">
@@ -531,7 +645,7 @@ onBeforeUnmount(() => {
               <p v-if="mapError" class="webgis-error">{{ mapError }}</p>
             </template>
             <template v-else>
-              <div class="webgis-panel-heading"><div><strong>Identifikasi Objek</strong><small>Klik objek pada peta untuk melihat atributnya</small></div></div>
+              <div class="webgis-panel-heading"><div><strong>Identifikasi Objek</strong><small>Informasi objek yang dipilih pada peta</small></div><button type="button" class="webgis-identify-close" @click="activePanel = 'layers'; selectedFeature = null" aria-label="Tutup identifikasi"><X :size="15"/></button></div>
               <div v-if="selectedFeature" class="webgis-feature-info">
                 <div class="identify-feature-heading">
                   <div class="identify-feature-icon"><Info :size="17"/></div>
@@ -581,4 +695,21 @@ onBeforeUnmount(() => {
 .webgis-feature-search-results button small{font-size:7px;color:#95a2b1}
 .webgis-plan-filters{display:flex;gap:5px;flex-wrap:wrap;margin:8px 0}.webgis-plan-filters button{border:1px solid #e2e9f1;border-radius:20px;background:#fff;color:#718198;padding:5px 8px;font-size:8px;font-weight:750;cursor:pointer}.webgis-plan-filters button.active{background:#eaf1fa;border-color:#b9cce2;color:#244f86}.webgis-plan-items{display:grid;gap:6px;margin-bottom:12px}.webgis-plan-item{display:flex;align-items:flex-start;gap:8px;padding:9px;border:1px solid #e8edf3;border-radius:8px;background:#fff;cursor:pointer}.webgis-plan-item input{margin:2px 0 0;accent-color:#315f94}.webgis-plan-item>span{display:grid;gap:3px;min-width:0}.webgis-plan-item strong{font-size:9px;color:#405875;line-height:1.45}.webgis-plan-item small{font-size:8px;color:#8795a6;line-height:1.4}.webgis-plan-item .webgis-plan-unlinked{color:#b27b34}.webgis-plan-item.unavailable{background:#fafbfc}.webgis-plan-empty{margin:6px 0 12px;color:#8996a6;font-size:9px}.webgis-panel-heading--layers{margin-top:10px;padding-top:12px;border-top:1px solid #e9eef4}
 @media(max-width:700px){.webgis-top-search{width:130px}.webgis-measure-status{right:55px;max-width:220px}}
+
+.webgis-map-body{position:relative}
+.webgis-plan-type-backdrop{position:absolute;inset:0;z-index:1200;display:grid;place-items:center;background:rgba(16,35,61,.34);backdrop-filter:blur(3px);padding:18px}
+.webgis-plan-type-dialog{width:min(430px,calc(100% - 24px));padding:24px;border:1px solid #e4eaf1;border-radius:18px;background:#fff;box-shadow:0 24px 70px rgba(20,43,73,.24)}
+.webgis-plan-type-eyebrow{font-size:9px;font-weight:900;letter-spacing:1.2px;color:#b08d2e}
+.webgis-plan-type-dialog h3{margin:8px 0;color:#1c3b68;font-size:20px}
+.webgis-plan-type-dialog p{margin:0 0 18px;color:#8190a3;font-size:12px;line-height:1.6}
+.webgis-plan-type-options{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.webgis-plan-type-options button{display:grid;justify-items:start;gap:8px;padding:16px;border:1px solid #e3eaf2;border-radius:12px;background:#fbfcfe;text-align:left;cursor:pointer;transition:.2s}
+.webgis-plan-type-options button:hover{border-color:#c6a13b;background:#fffdf7;transform:translateY(-2px)}
+.webgis-plan-type-icon{display:grid;place-items:center;width:38px;height:38px;border-radius:10px;background:#eef3fa;color:#315b91}
+.webgis-plan-type-options strong{font-size:15px;color:#1d3b65}
+.webgis-plan-type-options small{font-size:10px;line-height:1.5;color:#8391a2}
+.webgis-identify-close{display:grid;place-items:center;width:28px;height:28px;border:1px solid #e5ebf2;border-radius:7px;background:#fff;color:#64748b;cursor:pointer}
+.webgis-identify-close{display:grid;place-items:center;width:28px;height:28px;border:1px solid #e5ebf2;border-radius:7px;background:#fff;color:#64748b;cursor:pointer}
+.webgis-plan-switch{margin:0 0 10px;padding:6px 9px;border:1px solid #e3eaf2;border-radius:7px;background:#fff;color:#49627f;font-size:10px;font-weight:700;cursor:pointer}
+
 </style>

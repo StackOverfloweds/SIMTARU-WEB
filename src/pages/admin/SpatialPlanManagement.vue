@@ -47,6 +47,7 @@ const saving = ref(false)
 const loadError = ref('')
 const datasets = ref([])
 const layers = ref([])
+const preserveLayerSelection = ref(false)
 const documents = ref([])
 const form = reactive({ name: '', code: '', category: '', category_id: '', area: '', status: 'draft', period_start: '', period_end: '', period_legacy: '', description: '', source: '', dataset_id: '', layer_id: '', document_id: '' })
 const records = ref([])
@@ -103,7 +104,7 @@ function normalize(row) {
     source: row.source || row.dataset?.name || '',
     category_id: row.category_id || row.category_detail?.id || '',
     dataset_id: row.dataset_id || '',
-    layer_id: row.layer_id || '',
+    layer_id: row.layer_id || row.layer?.id || '',
     document_id: row.document_id || '',
   }
 }
@@ -154,11 +155,28 @@ async function loadLayers(datasetId) {
   } catch { layers.value = [] }
 }
 watch(planType, async () => { activeTab.value = 'Ringkasan'; search.value = ''; await Promise.all([loadRecords(), loadCategories()]) })
+function inferLinkedLayer() {
+  if (form.layer_id) return layers.value.find(layer => String(layer.id) === String(form.layer_id)) || null
+  const expected = String(form.name || '').trim().toLocaleLowerCase()
+  const namedCandidates = layers.value.filter(layer => {
+    const names = [layer.name, layer.source_layer_name, layer.slug, layer.metadata?.source_name]
+      .filter(Boolean).map(value => String(value).trim().toLocaleLowerCase())
+    return expected && names.includes(expected)
+  })
+  const categoryCandidates = layers.value.filter(layer => String(layer.category_id || '') === String(form.category_id || ''))
+  const selected = namedCandidates.length === 1
+    ? namedCandidates[0]
+    : (namedCandidates.length === 0 && categoryCandidates.length === 1
+      ? categoryCandidates[0]
+      : (!form.layer_id && layers.value.length === 1 ? layers.value[0] : null))
+  if (selected) form.layer_id = selected.id
+  return selected
+}
 watch(() => form.dataset_id, async (value, oldValue) => {
-  if (value !== oldValue) {
-    form.layer_id = ''
-    await loadLayers(value)
-  }
+  if (value === oldValue) return
+  if (!preserveLayerSelection.value) form.layer_id = ''
+  await loadLayers(value)
+  inferLinkedLayer()
 })
 onMounted(async () => { await Promise.all([loadRecords(), loadCategories(), loadDatasets(), loadDocuments()]) })
 function resetForm() {
@@ -168,11 +186,20 @@ function resetForm() {
 async function openCreate() { editingId.value = null; resetForm(); form.category_id = categoryOptions.value[0]?.id || ''; modal.value = true }
 async function openEdit(item) {
   editingId.value = item.id
+  preserveLayerSelection.value = true
   Object.assign(form, { ...item, category_id: item.category_id || item.category_detail?.id || '', period_start: item.period_start || '', period_end: item.period_end || '', period_legacy: item.period_legacy || '', dataset_id: item.dataset_id || '', layer_id: item.layer_id || '', document_id: item.document_id || '' })
-  if (form.dataset_id) await loadLayers(form.dataset_id)
+  if (form.dataset_id) {
+    await loadLayers(form.dataset_id)
+    inferLinkedLayer()
+  }
+  preserveLayerSelection.value = false
   modal.value = true
 }
 async function saveRecord() {
+  if (form.dataset_id && !form.layer_id) {
+    if (!layers.value.length) await loadLayers(form.dataset_id)
+    inferLinkedLayer()
+  }
   if (!form.name.trim() || !form.code.trim() || !form.category_id) { notify('Lengkapi nama, kode, dan kategori data.'); return }
   if ((form.period_start && !form.period_end) || (!form.period_start && form.period_end)) { notify('Isi bulan mulai dan bulan akhir periode rencana.'); return }
   if (form.period_start && form.period_end && form.period_end < form.period_start) { notify('Bulan akhir tidak boleh lebih awal dari bulan mulai.'); return }
