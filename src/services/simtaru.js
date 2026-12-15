@@ -114,6 +114,8 @@ export const simtaruApi = {
       remove: (id) => api.delete(`/gis/categories/${id}`),
     },
     publicPlans: (params = {}) => api.get('/public/gis/plans', { params }),
+    // Read-only catalog: backend must expose only published thematic records.
+    publicThematicData: (params = {}) => api.get('/public/gis/thematic-data', { params }),
     publicDatasets: (params = {}) => api.get('/public/gis/datasets', { params }),
     publicDataset: (id) => api.get(`/public/gis/datasets/${id}`),
     publicLayers: (datasetId, params = {}) => api.get(`/public/gis/datasets/${datasetId}/layers`, { params }),

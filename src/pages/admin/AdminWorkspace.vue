@@ -144,7 +144,6 @@ function exportCsv(){
     <template v-else-if="kind==='audit'">
       <div class="workspace-audit-tabs">
         <button :class="{ active: auditType === 'activity' }" @click="changeAuditType('activity')"> <Activity :size="15"/> Aktivitas Pengguna</button>
-        <button :class="{ active: auditType === 'integration' }" @click="changeAuditType('integration')"> <Activity :size="15"/> Integrasi Sistem</button>
         <span>{{ auditTotal.toLocaleString('id-ID') }} catatan</span>
         <button class="workspace-secondary" :disabled="auditLoading" @click="loadAuditLogs(auditPage)"><RefreshCw :size="14"/> Muat ulang</button>
         <button class="workspace-secondary" @click="exportAuditCsv"><Download :size="14"/> Ekspor CSV</button>

@@ -133,7 +133,8 @@ async function loadHeroSlides() {
     heroSlides.value = [...fallbackHeroSlides]
     console.warn('Gagal mengambil foto kolase dari backend. Menggunakan foto fallback.', error)
   }
-  cardOrder.value = heroSlides.value.slice(0, 5).map((_, index) => index)
+  // Simpan seluruh indeks slide; template hanya menampilkan maksimal lima kartu sekaligus.
+  cardOrder.value = heroSlides.value.map((_, index) => index)
   if (cardOrder.value.length > 1 && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
     startCollageRotation()
   }
@@ -147,7 +148,10 @@ function rotateCollage() {
 }
 
 function raiseCollageCard(index) {
-  cardOrder.value = cardOrder.value.filter((item) => item !== index).concat(index)
+  const order = cardOrder.value.filter((item) => item !== index)
+  const frontPosition = Math.min(4, order.length)
+  order.splice(frontPosition, 0, index)
+  cardOrder.value = order
 }
 
 function startCollageRotation() {
@@ -158,10 +162,11 @@ function startCollageRotation() {
 }
 
 function collageCardStyle(index) {
-  const slot = cardOrder.value.indexOf(index)
-  const mappedSlot = cardOrder.value.length <= 1
+  const visibleOrder = cardOrder.value.slice(0, 5)
+  const slot = visibleOrder.indexOf(index)
+  const mappedSlot = visibleOrder.length <= 1
     ? 4
-    : Math.round(slot * 4 / (cardOrder.value.length - 1))
+    : Math.round(slot * 4 / (visibleOrder.length - 1))
   const transforms = [
     { x: '-42%', y: '-43%', scale: .56 },
     { x: '25%', y: '-40%', scale: .67 },
@@ -270,17 +275,17 @@ onUnmounted(() => {
         <h1 class="landing-hero__title">Menata ruang,<br><em>membangun masa depan.</em></h1>
         <p class="landing-hero__lead">Satu ruang digital untuk menjelajahi peta, memahami wilayah, dan mengakses informasi tata ruang Kabupaten Kutai Barat.</p>
         <div class="landing-hero__actions">
-          <RouterLink to="/webgis" class="btn-gold btn-gold--hero"><span>Jelajahi WebGIS</span><i><ArrowRight :size="18"/></i></RouterLink>
+          <RouterLink to="/webgis" class="btn-gold btn-gold--hero"><span>Peta Tata Ruang</span><i><ArrowRight :size="18"/></i></RouterLink>
           <a href="/#layanan" class="btn-hero-outline">Temukan layanan <ArrowUpRight :size="17"/></a>
         </div>
         <div class="landing-hero__meta"><span><ShieldCheck :size="16"/> Informasi resmi pemerintah daerah</span><i></i><span>Terbuka untuk masyarakat</span></div>
       </div>
 
       <div class="hero-collage" :style="heroParallaxStyle(12)" @mouseenter="handleCollageEnter" @mouseleave="handleCollageLeave" aria-label="Galeri foto kawasan SIMTARU">
-        <button v-for="(slide, index) in heroSlides.slice(0, 5)" :key="slide.src" type="button" class="hero-collage__card"
-          :class="{ 'is-front': cardOrder.indexOf(index) === cardOrder.length - 1 }" :style="collageCardStyle(index)"
-          :aria-label="`Tampilkan ${slide.title || slide.alt} di depan`" @click="raiseCollageCard(index)">
-          <img :src="slide.src" :alt="slide.alt" :style="{ objectPosition: ['50% 50%', '80% 25%', '95% 80%', '60% 10%', '15% 70%'][index % 5] }">
+        <button v-for="index in cardOrder.slice(0, 5)" :key="heroSlides[index]?.src || index" type="button" class="hero-collage__card"
+          :class="{ 'is-front': cardOrder.indexOf(index) === Math.min(4, cardOrder.length - 1) }" :style="collageCardStyle(index)"
+          :aria-label="`Tampilkan ${heroSlides[index]?.title || heroSlides[index]?.alt} di depan`" @click="raiseCollageCard(index)">
+          <img :src="heroSlides[index]?.src" :alt="heroSlides[index]?.alt" :style="{ objectPosition: ['50% 50%', '80% 25%', '95% 80%', '60% 10%', '15% 70%'][index % 5] }">
           <span class="hero-collage__shade"></span>
         </button>
       </div>
