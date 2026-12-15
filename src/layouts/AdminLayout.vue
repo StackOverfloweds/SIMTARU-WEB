@@ -5,7 +5,7 @@ import { adminNotificationApi } from '../services/simtaru'
 import { unwrap } from '../services/api'
 import { useRoute, useRouter, RouterLink, RouterView } from 'vue-router'
 import {
-  Layers3, LayoutDashboard, Map, Database, FileText, Users, Newspaper, ImagePlus,
+  LayoutDashboard, Map, Database, FileText, Users, Newspaper, ImagePlus,
   ClipboardList, ScrollText, Settings, MapPinned, ShieldCheck, ChevronLeft, ChevronRight, Tags, MessageSquareWarning,
   Menu, X, Bell, LogOut, ChevronDown, PanelLeftClose, PanelLeftOpen, UserRound, Clock3,
 } from 'lucide-vue-next'
@@ -32,7 +32,6 @@ const navGroups = [
     { label: 'Category', icon: Tags, to: '/admin/kategori', name: 'admin.categories', permission: 'news-categories.view' },
     { label: 'RTRW', icon: MapPinned, to: '/admin/rtrw', name: 'admin.rtrw', permission: 'gis.plans.view' },
     { label: 'RDTR', icon: Map, to: '/admin/rdtr', name: 'admin.rdtr', permission: 'gis.plans.view' },
-    { label: 'Data Tematik', icon: Layers3, to: '/admin/data-tematik', name: 'admin.thematic', permission: 'gis.thematic-data.view' },
     { label: 'Peta & Layer', icon: Map, to: '/admin/layers', name: 'admin.layers', permission: 'gis.layers.view' },
     { label: 'Wilayah Administrasi', icon: MapPinned, to: '/admin/wilayah', name: 'admin.regions', permission: 'regions.view', unavailable: true },
   ]},

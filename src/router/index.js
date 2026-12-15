@@ -18,7 +18,6 @@ import PublicComplaint from '../pages/PublicComplaint.vue'
 import WebGIS from '../pages/WebGIS.vue'
 import AdminWorkspace from '../pages/admin/AdminWorkspace.vue'
 import PublicDocuments from '../pages/PublicDocuments.vue'
-import ThematicData from '../pages/admin/ThematicData.vue'
 import PermissionManagement from '../pages/admin/PermissionManagement.vue'
 import AdminUsers from '../pages/admin/AdminUsers.vue'
 import HeroSlideManagement from '../pages/admin/HeroSlideManagement.vue'
@@ -28,7 +27,6 @@ import { useAuthStore } from '../stores/auth'
 
 const adminModules = [
 
-  { path: 't8m4', name: 'admin.thematic', component: ThematicData, meta: { title: 'Data Tematik', description: 'Kelola katalog data tematik pendukung informasi tata ruang.', permission: 'gis.thematic-data.view' } },
   { path: 'l3q7', name: 'admin.layers', component: BackendFeatureManagement, meta: { title: 'Peta & Layer', description: 'Kelola metadata layer, field atribut, statistik, dan konfigurasi gaya visual.', permission: 'gis.layers.view' } },
   { path: 'w6n2', name: 'admin.regions', component: AdminWorkspace, meta: { title: 'Wilayah Administrasi', description: 'Kelola hierarki provinsi, kabupaten, kecamatan, dan kampung/kelurahan.', workspace: 'regions', permission: 'regions.view' } },
 
