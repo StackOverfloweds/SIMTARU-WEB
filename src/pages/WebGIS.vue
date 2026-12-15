@@ -8,10 +8,12 @@ import { unwrap, apiMessage } from '../services/api'
 
 const mapElement = ref(null)
 const map = ref(null)
+const basemapMode = ref('osm')
+let baseMapLayer = null
+let labelMapLayer = null
+const labelsVisible = ref(true)
 const datasets = ref([])
 const planItems = ref([])
-const thematicItems = ref([])
-const thematicLoadError = ref('')
 const planCategoryFilter = ref('Semua')
 const selectedPlanType = ref(null)
 const fieldAliasMap = ref({})
@@ -21,6 +23,7 @@ const loading = ref(false)
 const loadingLayerIds = ref([])
 const mapError = ref('')
 const featureSearch = ref('')
+const layerSearch = ref('')
 const featureSearchResults = ref([])
 const featureSearchLoading = ref(false)
 const measureMode = ref('')
@@ -39,14 +42,46 @@ const planCategoryOptions = computed(() => ['Semua', ...new Set(planItems.value.
 const filteredPlans = computed(() => planItems.value.filter(plan => {
   const typeMatch = !selectedPlanType.value || String(plan.plan_type || '').toLowerCase() === selectedPlanType.value
   const categoryMatch = planCategoryFilter.value === 'Semua' || plan.category === planCategoryFilter.value
-  return typeMatch && categoryMatch
+  const needle = layerSearch.value.trim().toLocaleLowerCase('id-ID')
+  const searchable = [plan.name, plan.category, plan.plan_type, plan.period, plan.layer?.name]
+    .filter(Boolean).join(' ').toLocaleLowerCase('id-ID')
+  return typeMatch && categoryMatch && (!needle || searchable.includes(needle))
 }))
+const selectablePlanLayerIds = computed(() => [...new Set(filteredPlans.value
+  .filter(plan => plan.layer?.id && layerItems.value.some(layer => String(layer.id) === String(plan.layer.id)))
+  .map(plan => String(plan.layer.id)))])
+const allFilteredLayersSelected = computed(() => selectablePlanLayerIds.value.length > 0
+  && selectablePlanLayerIds.value.every(id => !!activeLayers.value[id]))
+const someFilteredLayersSelected = computed(() => selectablePlanLayerIds.value.some(id => !!activeLayers.value[id]))
 const planCategoryLabel = category => ({
   'Pola Ruang': 'Pola Ruang',
   'Struktur Ruang': 'Struktur Ruang',
   'Kawasan Strategis': 'Kawasan Strategis',
 }[category] || category)
 const loadedFeatures = computed(() => layerItems.value.reduce((total, layer) => total + (layer.geojson?.features?.length || 0), 0))
+const activeLegendEntries = computed(() => {
+  const entries = []
+  const seen = new Set()
+  layerItems.value.forEach((layer, index) => {
+    if (!activeLayers.value[String(layer.id)]) return
+    const config = layer.defaultStyle?.style_config || layer.style || {}
+    const fallback = config.fillColor || config.color || palette[index % palette.length]
+    const rulesByAttribute = config.rulesByAttribute || {}
+    const rules = Object.values(rulesByAttribute).find(value => value && typeof value === 'object' && !Array.isArray(value)) || {}
+    const ruleEntries = Object.entries(rules)
+    if (ruleEntries.length) {
+      ruleEntries.forEach(([label, style]) => {
+        const color = typeof style === 'string' ? style : (style?.fillColor || style?.color || fallback)
+        const key = `${layer.id}:${label}`
+        if (!seen.has(key)) { seen.add(key); entries.push({ key, label, color, layerName: layer.name }) }
+      })
+    } else {
+      const key = `${layer.id}:default`
+      if (!seen.has(key)) { seen.add(key); entries.push({ key, label: layer.name, color: fallback, layerName: layer.name }) }
+    }
+  })
+  return entries
+})
 const isAnyLayerLoading = computed(() => loadingLayerIds.value.length > 0)
 const palette = ['#b45d43', '#377bb4', '#c18a34', '#39967b', '#8069b5', '#2796a2', '#8b6b45']
 
@@ -153,16 +188,21 @@ function makeLeafletLayer(layer, index) {
   }
   const group = L.geoJSON(featureCollection, {
     renderer: canvasRenderer.value,
+    // Sederhanakan vertex saat render pada skala layar; data GeoJSON asli tidak diubah.
+    smoothFactor: 1.5,
     style: feature => {
       const type = feature?.geometry?.type || ''
       const isPolygon = type.includes('Polygon')
       const resolved = styleForFeature(feature)
       return {
         ...resolved,
-        color: isPolygon ? '#56616B' : resolved.color,
-        weight: isPolygon ? 0.55 : resolved.weight,
-        opacity: isPolygon ? 0.62 : resolved.opacity,
-        fillOpacity: isPolygon ? Math.min(resolved.fillOpacity, 0.68) : 0.12,
+        // Pertahankan warna standar setiap kelas objek. Garis tepi mengikuti
+        // warna klasifikasi (bukan abu-abu generik) agar batas poligon terbaca.
+        color: resolved.color,
+        weight: isPolygon ? Math.max(1, Math.min(weight, 1.25)) : resolved.weight,
+        opacity: isPolygon ? 0.88 : resolved.opacity,
+        // Fill dibuat ringan agar nama jalan/tempat pada basemap tetap terbaca.
+        fillOpacity: isPolygon ? Math.min(resolved.fillOpacity, 0.12) : 0.12,
         lineCap: 'round',
         lineJoin: 'round',
       }
@@ -249,63 +289,6 @@ async function toggleLayer(layer) {
   await showLayer(layer)
 }
 
-async function toggleThematicLayer(thematic) {
-  const layerId = thematic.layer?.id || thematic.layer_id
-  if (!layerId) {
-    mapError.value = `Data tematik ${thematic.name} belum memiliki relasi layer.`
-    return
-  }
-
-  // Jangan membuat checkbox nonaktif hanya karena layer belum masuk ke katalog
-  // dataset awal. Ambil detail layer publik berdasarkan relasi layer_id.
-  let layer = layerItems.value.find(item => String(item.id) === String(layerId))
-  if (!layer) {
-    try {
-      const response = await simtaruApi.gis.publicLayer(layerId)
-      const payload = unwrap(response)
-      // Endpoint SpatialLayerController@show mengembalikan struktur:
-      // { success, data: { layer: { id, ... }, dataset: { ... } } }.
-      // unwrap() sudah mengambil response.data.data, sehingga objek layer
-      // berada pada payload.layer, bukan payload.data.
-      const row = payload?.layer
-        ?? payload?.data?.layer
-        ?? payload?.data
-        ?? payload
-      if (!row?.id) {
-        console.error('[SIMTARU WebGIS] format detail layer tidak dikenali', response)
-        throw new Error('Respons detail layer publik tidak memuat objek layer.')
-      }
-      layer = {
-        ...row,
-        id: row.id,
-        name: row.name || row.layer_name || thematic.layer?.name || thematic.name || `Layer ${layerId}`,
-        datasetName: row.dataset?.name || thematic.dataset?.name || 'Dataset GIS',
-        linkedPlans: [],
-        linkedThematics: [thematic],
-        geojson: null,
-        geojsonLoaded: false,
-        geojsonLoading: false,
-        featureCount: 0,
-        loadError: '',
-      }
-      layerItems.value = [...layerItems.value, layer]
-      activeLayers.value = { ...activeLayers.value, [String(layer.id)]: false }
-    } catch (error) {
-      mapError.value = apiMessage(error, `Layer ${thematic.layer?.name || layerId} tidak dapat diakses melalui WebGIS publik.`)
-      console.error('[SIMTARU WebGIS] detail layer tematik gagal dimuat', layerId, error)
-      return
-    }
-  }
-
-  await toggleLayer(layer)
-  if (activeLayers.value[String(layer.id)]) {
-    await nextTick()
-    const drawn = geoLayers.get(String(layer.id))
-    const bounds = drawn?.getBounds?.()
-    if (bounds?.isValid()) map.value?.fitBounds(bounds.pad(0.12), { maxZoom: 15 })
-  }
-}
-
 async function togglePlanLayer(plan) {
   const layerId = plan.layer?.id
   if (!layerId) return
@@ -320,6 +303,132 @@ async function togglePlanLayer(plan) {
     const drawn = geoLayers.get(String(layer.id))
     const bounds = drawn?.getBounds?.()
     if (bounds?.isValid()) map.value?.fitBounds(bounds.pad(0.12), { maxZoom: 15 })
+  }
+}
+
+function setBasemapMode(mode) {
+  basemapMode.value = mode
+  if (!map.value || !selectedPlanType.value) return
+
+  if (baseMapLayer && map.value.hasLayer(baseMapLayer)) map.value.removeLayer(baseMapLayer)
+
+  const commonOptions = {
+    maxZoom: 19,
+    maxNativeZoom: 19,
+    keepBuffer: 2,
+    updateWhenIdle: true,
+    updateWhenZooming: false,
+    detectRetina: false,
+    crossOrigin: true,
+  }
+
+  if (mode === 'esri') {
+    baseMapLayer = L.tileLayer(
+      'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
+      {
+        ...commonOptions,
+        attribution: 'Tiles &copy; Esri, HERE, Garmin, USGS, Intermap, INCREMENT P, NRCan, Esri Japan, METI, Esri China (Hong Kong), Esri Korea, Esri (Thailand), NGCC, and the GIS User Community',
+      },
+    )
+  } else {
+    // OpenStreetMap Standard memuat label jalan/tempat secara langsung dan tidak
+    // memerlukan API key. Hindari CARTO tiles yang pada deployment ini meminta key.
+    baseMapLayer = L.tileLayer(
+      'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+      {
+        ...commonOptions,
+        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>',
+      },
+    )
+  }
+
+  baseMapLayer.setZIndex(200)
+  baseMapLayer.addTo(map.value)
+}
+
+function toggleMapLabels() {
+  // Label merupakan bagian dari tile OSM/Esri; keterbacaannya dikontrol
+  // melalui transparansi fill polygon, bukan meminta tile label pihak ketiga.
+  labelsVisible.value = !labelsVisible.value
+  if (!map.value || !selectedPlanType.value) return
+  if (baseMapLayer) baseMapLayer.setOpacity(labelsVisible.value ? 1 : 0.72)
+}
+
+function enableBaseMap() {
+  if (!map.value || !selectedPlanType.value) return
+  setBasemapMode(basemapMode.value)
+}
+
+function disableBaseMap() {
+  if (baseMapLayer && map.value?.hasLayer(baseMapLayer)) map.value.removeLayer(baseMapLayer)
+  baseMapLayer = null
+}
+
+function resetPlanType() {
+  for (const drawn of geoLayers.values()) {
+    if (map.value?.hasLayer(drawn)) map.value.removeLayer(drawn)
+  }
+  activeLayers.value = Object.fromEntries(layerItems.value.map(layer => [String(layer.id), false]))
+  selectedFeature.value = null
+  featureSearchResults.value = []
+  layerSearch.value = ''
+  planCategoryFilter.value = 'Semua'
+  mapError.value = ''
+  selectedPlanType.value = null
+  disableBaseMap()
+  if (map.value) {
+    map.value._simtaruHasFocusedLayer = false
+    map.value.setView(defaultCenter, 11)
+  }
+}
+
+async function selectPlanType(type) {
+  // Pastikan pergantian RTRW/RDTR tidak meninggalkan fitur tipe sebelumnya di peta.
+  for (const drawn of geoLayers.values()) {
+    if (map.value?.hasLayer(drawn)) map.value.removeLayer(drawn)
+  }
+  activeLayers.value = Object.fromEntries(layerItems.value.map(layer => [String(layer.id), false]))
+  selectedFeature.value = null
+  featureSearchResults.value = []
+  layerSearch.value = ''
+  planCategoryFilter.value = 'Semua'
+  mapError.value = ''
+  if (map.value) {
+    map.value._simtaruHasFocusedLayer = false
+    map.value.setView(defaultCenter, 11)
+  }
+  selectedPlanType.value = type
+  await nextTick()
+  enableBaseMap()
+  map.value?.invalidateSize({ pan: false })
+}
+
+async function toggleAllFilteredLayers() {
+  const ids = selectablePlanLayerIds.value
+  if (!ids.length) return
+  const shouldEnable = !allFilteredLayersSelected.value
+  const nextState = { ...activeLayers.value }
+  ids.forEach(id => { nextState[id] = shouldEnable })
+  activeLayers.value = nextState
+
+  for (const id of ids) {
+    const layer = layerItems.value.find(item => String(item.id) === id)
+    if (!layer) continue
+    const drawn = geoLayers.get(id)
+    if (!shouldEnable) {
+      if (drawn && map.value?.hasLayer(drawn)) map.value.removeLayer(drawn)
+    } else {
+      await showLayer(layer)
+    }
+  }
+  if (shouldEnable) {
+    await nextTick()
+    const bounds = L.latLngBounds([])
+    ids.forEach(id => {
+      const drawn = geoLayers.get(id)
+      if (drawn?.getBounds?.().isValid()) bounds.extend(drawn.getBounds())
+    })
+    if (bounds.isValid()) map.value?.fitBounds(bounds.pad(0.12), { maxZoom: 15 })
   }
 }
 
@@ -340,31 +449,25 @@ async function loadGis({ refresh = false } = {}) {
         layer.loadError = ''
       })
     }
-    const [datasetResponse, planResponse, thematicResult] = await Promise.all([
+    const [datasetResponse, planResponse] = await Promise.all([
       simtaruApi.gis.publicDatasets({ per_page: 100, status: 'imported' }),
       simtaruApi.gis.publicPlans({ per_page: 100 }),
-      simtaruApi.gis.publicThematicData({ per_page: 100 }).then(response => ({ response, error: null })).catch(error => ({ response: null, error })),
     ])
     const datasetRows = getRows(datasetResponse)
     datasets.value = datasetRows
     planItems.value = getRows(planResponse)
-    thematicItems.value = getRows(thematicResult.response).filter(item => String(item.status || '').toLowerCase() === 'published')
-    thematicLoadError.value = thematicResult.error ? apiMessage(thematicResult.error, 'Katalog Data Tematik publik belum tersedia.') : ''
     const collected = []
     for (const dataset of datasetRows) {
       const layers = getRows(await simtaruApi.gis.publicLayers(dataset.id, { per_page: 100 }))
       for (const layer of layers) {
         const linkedPlans = planItems.value.filter(plan => String(plan.layer?.id || '') === String(layer.id))
-        const linkedThematics = thematicItems.value.filter(item => String(item.layer?.id || item.layer_id || '') === String(layer.id))
-        // Pertahankan layer RTRW/RDTR dan tambahkan layer yang direferensikan Data Tematik Published.
-        if (!linkedPlans.length && !linkedThematics.length) continue
+        if (!linkedPlans.length) continue
         collected.push({
           ...layer,
           id: layer.id,
           name: layer.name || layer.layer_name || `Layer ${layer.id}`,
           datasetName: dataset.name || dataset.title || 'Dataset GIS',
           linkedPlans,
-          linkedThematics,
           geojson: null,
           geojsonLoaded: false,
           geojsonLoading: false,
@@ -375,11 +478,10 @@ async function loadGis({ refresh = false } = {}) {
     }
     layerItems.value = collected
     const states = {}
-    collected.forEach((layer, index) => { states[layer.id] = index === 0 })
+    collected.forEach(layer => { states[layer.id] = false })
     activeLayers.value = states
-    await nextTick()
-    if (collected.length) await showLayer(collected[0])
-    if (!collected.length) mapError.value = 'Belum ada layer rencana tata ruang atau Data Tematik Published yang tersedia untuk ditampilkan.'
+    // Jangan gambar layer apa pun sebelum pengguna memilih RTRW/RDTR dan mengaktifkan layer.
+    if (!collected.length) mapError.value = 'Belum ada layer rencana tata ruang yang tersedia untuk ditampilkan.'
   } catch (error) {
     mapError.value = apiMessage(error, 'Gagal mengambil dataset dan layer GIS.')
     console.error('[SIMTARU WebGIS] loadGis error', error)
@@ -515,7 +617,9 @@ function toggleFullscreen() {
   if (!shell) return
   if (document.fullscreenElement) document.exitFullscreen?.()
   else shell.requestFullscreen?.()
-  window.setTimeout(() => map.value?.invalidateSize({ pan: false }), 250)
+  window.setTimeout(() => {
+    map.value?.invalidateSize({ pan: false })
+  }, 250)
 }
 
 onMounted(async () => {
@@ -525,21 +629,23 @@ onMounted(async () => {
     zoom: 11,
     zoomControl: false,
     preferCanvas: true,
-    renderer: L.canvas({ padding: 0.5 }),
+    renderer: L.canvas({ padding: 0.25 }),
     attributionControl: true,
+    zoomAnimation: false,
+    fadeAnimation: false,
+    inertia: false,
+    worldCopyJump: false,
+    wheelDebounceTime: 80,
+    wheelPxPerZoomLevel: 120,
   })
-  canvasRenderer.value = L.canvas({ padding: 0.5 })
-  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    attribution: '&copy; OpenStreetMap contributors',
-    maxZoom: 19,
-    updateWhenIdle: true,
-    keepBuffer: 2,
-  }).addTo(map.value)
+  canvasRenderer.value = L.canvas({ padding: 0.25 })
   L.control.zoom({ position: 'topright' }).addTo(map.value)
-  map.value.on('tileerror', event => console.warn('[SIMTARU WebGIS] Tile basemap gagal:', event?.tile?.src))
   map.value.on('click', handleMeasureClick)
   map.value.on('dblclick', handleMeasureDoubleClick)
-  resizeObserver = new ResizeObserver(() => map.value?.invalidateSize({ pan: false }))
+
+  resizeObserver = new ResizeObserver(() => {
+    map.value?.invalidateSize({ pan: false })
+  })
   if (mapElement.value) resizeObserver.observe(mapElement.value)
   await loadGis()
 })
@@ -547,6 +653,7 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   resizeObserver?.disconnect()
   clearMeasurement()
+  disableBaseMap()
   if (map.value) map.value.remove()
   map.value = null
   geoLayers.clear()
@@ -567,7 +674,7 @@ onBeforeUnmount(() => {
       <div class="webgis-map-topbar">
         <div class="webgis-map-title">
           <span class="webgis-map-title-icon"><MapPinned :size="18"/></span>
-          <span><strong>WebGIS Kabupaten Kutai Barat</strong><small>{{ planItems.length }} rencana · {{ thematicItems.length }} data tematik · {{ loadedFeatures.toLocaleString('id-ID') }} objek dimuat</small></span>
+          <span><strong>WebGIS Kabupaten Kutai Barat</strong><small>{{ planItems.length }} rencana · {{ loadedFeatures.toLocaleString('id-ID') }} objek dimuat</small></span>
         </div>
         <div class="webgis-map-top-actions">
           <input v-model="featureSearch" class="webgis-top-search" placeholder="Cari objek / atribut..." @keyup.enter="searchFeatures"/>
@@ -589,13 +696,24 @@ onBeforeUnmount(() => {
           <span>{{ measureMode ? measureHint : measureResult }}</span>
           <small v-if="measureMode">Klik dua kali pada titik terakhir untuk selesai.</small>
         </div>
-        <div class="webgis-map-canvas simtaru-leaflet-map" ref="mapElement">
-          <div v-if="loading || isAnyLayerLoading" class="webgis-map-loading simtaru-loading-overlay">
+        <div class="webgis-map-canvas simtaru-map-stack">
+          <div ref="mapElement" class="simtaru-leaflet-map"></div>
+          <div v-if="selectedPlanType" class="simtaru-basemap-switch" role="group" aria-label="Pengaturan tampilan peta">
+            <button :class="{ active: basemapMode === 'osm' }" @click="setBasemapMode('osm')" title="OpenStreetMap dengan nama jalan dan tempat">OpenStreetMap</button>
+            <button :class="{ active: basemapMode === 'esri' }" @click="setBasemapMode('esri')" title="Esri World Street Map dengan nama jalan dan tempat">Esri Streets</button>
+          </div>
+          <div v-if="activeLegendEntries.length && selectedPlanType" class="simtaru-map-legend">
+            <strong>Legenda layer aktif</strong>
+            <div v-for="entry in activeLegendEntries.slice(0, 8)" :key="entry.key" class="simtaru-legend-item">
+              <span :style="{ background: entry.color }"></span><small>{{ entry.label }}</small>
+            </div>
+            <small v-if="activeLegendEntries.length > 8" class="simtaru-legend-more">+{{ activeLegendEntries.length - 8 }} kelas lainnya</small>
+          </div>
+<div v-if="loading || isAnyLayerLoading" class="webgis-map-loading simtaru-loading-overlay">
             <span class="webgis-loading-spinner"></span>
             <strong>{{ loading ? 'Memuat WebGIS...' : 'Memuat layer...' }}</strong>
             <small>{{ loading ? 'Mengambil dataset dan daftar layer' : 'Mengambil dan menggambar data spasial' }}</small>
           </div>
-          <div class="simtaru-map-attribution">WebGIS SIMTARU</div>
         </div>
 
         <div v-if="!selectedPlanType" class="webgis-plan-type-backdrop">
@@ -604,8 +722,8 @@ onBeforeUnmount(() => {
           <h3 id="webgis-plan-type-title">Peta Tata Ruang Kutai Barat</h3>
           <p>Pilih jenis rencana tata ruang yang ingin Anda jelajahi.</p>
           <div class="webgis-plan-type-options">
-            <button type="button" @click="selectedPlanType = 'rtrw'; planCategoryFilter = 'Semua'"><span class="webgis-plan-type-icon"><Layers3 :size="22"/></span><strong>RTRW</strong><small>Rencana Tata Ruang Wilayah Kabupaten</small></button>
-            <button type="button" @click="selectedPlanType = 'rdtr'; planCategoryFilter = 'Semua'"><span class="webgis-plan-type-icon"><MapPinned :size="22"/></span><strong>RDTR</strong><small>Rencana Detail Tata Ruang</small></button>
+            <button type="button" @click="selectPlanType('rtrw')"><span class="webgis-plan-type-icon"><Layers3 :size="22"/></span><strong>RTRW</strong><small>Rencana Tata Ruang Wilayah Kabupaten</small></button>
+            <button type="button" @click="selectPlanType('rdtr')"><span class="webgis-plan-type-icon"><MapPinned :size="22"/></span><strong>RDTR</strong><small>Rencana Detail Tata Ruang</small></button>
           </div>
         </section>
       </div>
@@ -616,25 +734,20 @@ onBeforeUnmount(() => {
           <div class="webgis-panel-content">
             <template v-if="activePanel === 'layers'">
               <div class="webgis-panel-heading"><div><strong>{{ selectedPlanType === 'rdtr' ? 'Rencana Detail Tata Ruang (RDTR)' : 'Rencana Tata Ruang Wilayah (RTRW)' }}</strong><small>{{ filteredPlans.length }} rencana yang telah dipublikasikan</small></div></div>
-              <button type="button" class="webgis-plan-switch" @click="selectedPlanType = null">Ganti jenis peta</button><div v-if="planItems.length" class="webgis-plan-filters">
+              <button type="button" class="webgis-plan-switch" @click="resetPlanType">Ganti jenis peta</button>
+              <label class="webgis-layer-search"><Search :size="14"/><input v-model="layerSearch" type="search" placeholder="Cari layer / rencana..." aria-label="Cari layer atau rencana"/><button v-if="layerSearch" type="button" aria-label="Hapus pencarian" @click="layerSearch = ''"><X :size="13"/></button></label>
+              <label class="webgis-select-all" :class="{ active: allFilteredLayersSelected }"><input type="checkbox" :checked="allFilteredLayersSelected" :indeterminate="someFilteredLayersSelected && !allFilteredLayersSelected" :disabled="!selectablePlanLayerIds.length" @change="toggleAllFilteredLayers"/><span><strong>Centang semua layer</strong><small>{{ selectablePlanLayerIds.length }} layer tersedia pada hasil filter</small></span></label>
+              <div v-if="planItems.length" class="webgis-plan-filters">
                 <button v-for="category in planCategoryOptions" :key="category" :class="{ active: planCategoryFilter === category }" @click="planCategoryFilter = category">{{ category === 'Semua' ? 'Semua' : planCategoryLabel(category) }}</button>
               </div>
               <div v-if="filteredPlans.length" class="webgis-plan-items">
-                <label v-for="plan in filteredPlans" :key="plan.id" class="webgis-plan-item" :class="{ unavailable: !plan.layer?.id }">
+                <label v-for="plan in filteredPlans" :key="plan.id" class="webgis-plan-item" :class="{ unavailable: !plan.layer?.id, active: !!activeLayers[String(plan.layer?.id)] }">
                   <input type="checkbox" :checked="!!activeLayers[String(plan.layer?.id)]" :disabled="!plan.layer?.id || !layerItems.some(layer => String(layer.id) === String(plan.layer.id))" @change="togglePlanLayer(plan)"/>
                   <span><strong>{{ plan.name }}</strong><small>{{ plan.category }} · {{ plan.plan_type.toUpperCase() }}<template v-if="plan.period"> · {{ plan.period }}</template></small><small v-if="plan.layer">Layer: {{ plan.layer.name }}</small><small v-else class="webgis-plan-unlinked">Belum terhubung ke layer publik</small></span>
                 </label>
               </div>
-              <p v-else class="webgis-plan-empty">Belum ada rencana published untuk kategori ini.</p>
+              <p v-else class="webgis-plan-empty">Tidak ada layer atau rencana yang cocok dengan pencarian dan filter ini.</p>
 
-              <div class="webgis-panel-heading webgis-panel-heading--layers"><div><strong>Informasi Wilayah</strong><small>{{ thematicItems.length }} data tematik yang telah dipublikasikan</small></div></div>
-              <div v-if="thematicItems.length" class="webgis-plan-items">
-                <label v-for="thematic in thematicItems" :key="thematic.id" class="webgis-plan-item" :class="{ unavailable: !(thematic.layer?.id || thematic.layer_id) }">
-                  <input type="checkbox" :checked="!!activeLayers[String(thematic.layer?.id || thematic.layer_id)]" :disabled="!(thematic.layer?.id || thematic.layer_id)" @change="toggleThematicLayer(thematic)"/>
-                  <span><strong>{{ thematic.name }}</strong><small>{{ thematic.category }}<template v-if="thematic.year"> · {{ thematic.year }}</template></small><small v-if="thematic.source">Sumber: {{ thematic.source }}</small><small v-if="thematic.layer">Layer: {{ thematic.layer.name }}</small><small v-else class="webgis-plan-unlinked">Belum terhubung ke layer publik</small></span>
-                </label>
-              </div>
-              <p v-else class="webgis-plan-empty">{{ thematicLoadError || 'Belum ada Data Tematik yang dipublikasikan.' }}</p>
               <div v-if="featureSearchResults.length" class="webgis-feature-search-results">
                 <strong>Hasil pencarian objek ({{ featureSearchResults.length }})</strong>
                 <button v-for="(result, index) in featureSearchResults" :key="`${result.layer.id}-${result.feature.id || index}`" @click="focusSearchResult(result)">
@@ -672,9 +785,22 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.simtaru-leaflet-map{position:relative;min-height:560px;height:100%;width:100%;overflow:hidden;background:#e8eef2;z-index:0}
-.simtaru-leaflet-map :deep(.leaflet-container){height:100%;width:100%;font-family:inherit;background:#e8eef2;z-index:0}
-.simtaru-leaflet-map :deep(.leaflet-control-attribution){font-size:10px}
+.simtaru-map-stack{position:relative;isolation:isolate;min-height:560px;height:100%;width:100%;overflow:hidden;background:#e8eef2;z-index:0}
+.simtaru-leaflet-map{position:absolute;inset:0;z-index:0;width:100%;height:100%;background:#e8eef2}
+.simtaru-leaflet-map :deep(.leaflet-container){width:100%;height:100%;font-family:inherit;background:#e8eef2}
+.simtaru-leaflet-map :deep(.leaflet-control-attribution){font-size:9px;line-height:1.35;background:rgba(255,255,255,.9);padding:3px 6px}
+.simtaru-leaflet-map :deep(.leaflet-control-zoom){border:1px solid #dbe4ed!important;border-radius:8px;overflow:hidden;box-shadow:0 4px 14px rgba(20,43,73,.12)}
+.simtaru-leaflet-map :deep(.leaflet-control-zoom a){color:#294e75}
+.simtaru-leaflet-map :deep(.leaflet-tile){filter:saturate(1.04) contrast(1.02)}
+.simtaru-basemap-switch{position:absolute;z-index:20;top:14px;left:14px;display:flex;gap:3px;padding:4px;border:1px solid rgba(209,219,230,.9);border-radius:10px;background:rgba(255,255,255,.96);box-shadow:0 5px 18px rgba(20,43,73,.13);backdrop-filter:blur(10px)}
+.simtaru-basemap-switch button{border:0;border-radius:7px;padding:7px 11px;background:transparent;color:#60738a;font-size:10px;font-weight:800;cursor:pointer;white-space:nowrap}
+.simtaru-basemap-switch button.active{background:#173f70;color:#fff;box-shadow:0 2px 6px rgba(23,63,112,.2)}
+.simtaru-basemap-switch button:last-child{border-left:1px solid #e3eaf1;margin-left:2px;padding-left:10px}.simtaru-basemap-switch button:last-child.active{background:#eaf3ff;color:#1d568d;box-shadow:none}
+.simtaru-map-legend{position:absolute;z-index:20;left:14px;bottom:14px;display:grid;gap:6px;min-width:150px;max-width:220px;max-height:220px;overflow:auto;padding:11px 12px;border:1px solid rgba(211,220,230,.9);border-radius:10px;background:rgba(255,255,255,.96);box-shadow:0 5px 18px rgba(20,43,73,.13);backdrop-filter:blur(10px)}
+.simtaru-map-legend>strong{font-size:10px;color:#243e5e}
+.simtaru-legend-item{display:flex;align-items:center;gap:7px;min-width:0}
+.simtaru-legend-item>span{width:12px;height:12px;flex:none;border:1px solid rgba(40,55,70,.35);border-radius:3px}
+.simtaru-legend-item small,.simtaru-legend-more{font-size:9px;line-height:1.3;color:#586b80;overflow-wrap:anywhere}
 .simtaru-loading-overlay{position:absolute;inset:0;z-index:800;background:rgba(240,245,249,.66);backdrop-filter:blur(2px);display:flex;align-items:center;justify-content:center;flex-direction:column;gap:8px;pointer-events:none}
 .simtaru-loading-overlay strong{font-size:13px;color:#17366b}.simtaru-loading-overlay small{font-size:11px;color:#64748b}
 .simtaru-layer-spinner{animation:simtaru-spin .8s linear infinite;color:#bd9b32;flex-shrink:0}
@@ -693,10 +819,22 @@ onBeforeUnmount(() => {
 .webgis-feature-search-results button:hover{background:#edf3fb}
 .webgis-feature-search-results button span{font-size:8px;color:#405673;font-weight:800}
 .webgis-feature-search-results button small{font-size:7px;color:#95a2b1}
-.webgis-plan-filters{display:flex;gap:5px;flex-wrap:wrap;margin:8px 0}.webgis-plan-filters button{border:1px solid #e2e9f1;border-radius:20px;background:#fff;color:#718198;padding:5px 8px;font-size:8px;font-weight:750;cursor:pointer}.webgis-plan-filters button.active{background:#eaf1fa;border-color:#b9cce2;color:#244f86}.webgis-plan-items{display:grid;gap:6px;margin-bottom:12px}.webgis-plan-item{display:flex;align-items:flex-start;gap:8px;padding:9px;border:1px solid #e8edf3;border-radius:8px;background:#fff;cursor:pointer}.webgis-plan-item input{margin:2px 0 0;accent-color:#315f94}.webgis-plan-item>span{display:grid;gap:3px;min-width:0}.webgis-plan-item strong{font-size:9px;color:#405875;line-height:1.45}.webgis-plan-item small{font-size:8px;color:#8795a6;line-height:1.4}.webgis-plan-item .webgis-plan-unlinked{color:#b27b34}.webgis-plan-item.unavailable{background:#fafbfc}.webgis-plan-empty{margin:6px 0 12px;color:#8996a6;font-size:9px}.webgis-panel-heading--layers{margin-top:10px;padding-top:12px;border-top:1px solid #e9eef4}
-@media(max-width:700px){.webgis-top-search{width:130px}.webgis-measure-status{right:55px;max-width:220px}}
+.webgis-plan-filters{display:flex;gap:5px;flex-wrap:wrap;margin:8px 0}.webgis-plan-filters button{border:1px solid #e2e9f1;border-radius:20px;background:#fff;color:#718198;padding:5px 8px;font-size:8px;font-weight:750;cursor:pointer}.webgis-plan-filters button.active{background:#eaf1fa;border-color:#b9cce2;color:#244f86}.webgis-plan-items{display:grid;gap:6px;margin-bottom:12px}.webgis-plan-item{display:flex;align-items:flex-start;gap:8px;padding:9px;border:1px solid #e8edf3;border-radius:8px;background:#fff;cursor:pointer}.webgis-plan-item input{margin:2px 0 0;accent-color:#315f94}.webgis-plan-item>span{display:grid;gap:3px;min-width:0}.webgis-plan-item strong{font-size:9px;color:#405875;line-height:1.45}.webgis-plan-item small{font-size:8px;color:#8795a6;line-height:1.4}.webgis-plan-item .webgis-plan-unlinked{color:#b27b34}.webgis-plan-item.unavailable{background:#fafbfc}.webgis-panel{border:1px solid rgba(211,222,234,.95);border-radius:14px;background:rgba(255,255,255,.97);box-shadow:0 12px 34px rgba(28,49,75,.13);backdrop-filter:blur(12px)}
+.webgis-panel-tabs{padding:0 12px;border-bottom:1px solid #e8eef5}
+.webgis-panel-tabs button{display:inline-flex;align-items:center;gap:7px;min-height:42px;padding:0 5px;border:0;border-bottom:2px solid transparent;background:transparent;color:#71839a;font-size:10px;font-weight:800;cursor:pointer}
+.webgis-panel-tabs button.active{border-bottom-color:#c49a2d;color:#244d78}
+.webgis-panel-content{padding:12px}
+.webgis-panel-heading strong{font-size:12px;line-height:1.4;color:#213d5c}
+.webgis-panel-heading small{font-size:9px;color:#8291a3}
+.webgis-plan-item{transition:border-color .16s ease,background .16s ease,box-shadow .16s ease}
+.webgis-plan-item:hover{border-color:#bdcfe1;background:#f8fbff}
+.webgis-plan-item.active{border-color:#8eabc9;background:#eff5fb;box-shadow:inset 3px 0 #315f91}
+.webgis-plan-item.active strong{color:#234c78}
+.webgis-panel-heading--layers{margin-top:10px;padding-top:12px;border-top:1px solid #e9eef4}
+@media(max-width:700px){.webgis-top-search{width:130px}.webgis-measure-status{right:55px;max-width:220px}.simtaru-map-legend{left:8px;bottom:8px;max-width:160px;max-height:150px;padding:8px}.simtaru-basemap-switch{top:8px;left:8px}.simtaru-basemap-switch button{padding:6px 8px;font-size:9px}}
 
 .webgis-map-body{position:relative}
+.webgis-layer-search{display:flex;align-items:center;gap:8px;margin:10px 0 8px;padding:0 10px;height:36px;border:1px solid #e2e8f0;border-radius:9px;background:#fff;color:#8492a5}.webgis-layer-search:focus-within{border-color:#b89a42;box-shadow:0 0 0 3px rgba(184,154,66,.1)}.webgis-layer-search input{width:100%;min-width:0;border:0;outline:0;background:transparent;color:#334155;font:inherit;font-size:11px}.webgis-layer-search button{display:grid;place-items:center;border:0;background:transparent;color:#8492a5;cursor:pointer}.webgis-select-all{display:flex;align-items:center;gap:9px;margin:0 0 10px;padding:10px;border:1px solid #e4eaf1;border-radius:9px;background:#f8fafc;cursor:pointer}.webgis-select-all.active{border-color:#b9c9dc;background:#f1f6fc}.webgis-select-all input{accent-color:#315f91}.webgis-select-all span{display:grid;gap:2px}.webgis-select-all strong{font-size:11px;color:#334b68}.webgis-select-all small{font-size:9px;color:#8996a6}
 .webgis-plan-type-backdrop{position:absolute;inset:0;z-index:1200;display:grid;place-items:center;background:rgba(16,35,61,.34);backdrop-filter:blur(3px);padding:18px}
 .webgis-plan-type-dialog{width:min(430px,calc(100% - 24px));padding:24px;border:1px solid #e4eaf1;border-radius:18px;background:#fff;box-shadow:0 24px 70px rgba(20,43,73,.24)}
 .webgis-plan-type-eyebrow{font-size:9px;font-weight:900;letter-spacing:1.2px;color:#b08d2e}
@@ -713,3 +851,4 @@ onBeforeUnmount(() => {
 .webgis-plan-switch{margin:0 0 10px;padding:6px 9px;border:1px solid #e3eaf2;border-radius:7px;background:#fff;color:#49627f;font-size:10px;font-weight:700;cursor:pointer}
 
 </style>
+

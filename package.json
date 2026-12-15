@@ -14,14 +14,13 @@
     "@vueuse/motion": "^3.0.3",
     "axios": "^1.22.0",
     "gsap": "^3.15.1",
+    "leaflet": "^1.9.4",
     "lucide-vue-next": "^1.0.0",
-    "maplibre-gl": "^6.21.0",
     "pinia": "^4.1.0",
     "tailwindcss": "^4.3.5",
+    "three": "^0.180.0",
     "vue": "^3.5.46",
-    "vue-router": "^5.6.1",
-    "leaflet": "^1.9.4",
-    "three": "^0.180.0"
+    "vue-router": "^5.6.1"
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "^6.0.11",
