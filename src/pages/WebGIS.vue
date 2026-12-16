@@ -1,17 +1,22 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { Layers3, MapPinned, RotateCcw, Maximize2, RefreshCw, LoaderCircle, Info, Search, Ruler, Square, X } from 'lucide-vue-next'
 import { simtaruApi } from '../services/simtaru'
 import { unwrap, apiMessage } from '../services/api'
+import { validFeature, featuresBounds, darkenColor } from '../utils/webgisGeometry'
+import { createIncrementalBuilder, runWithLimit } from '../utils/webgisBuilder'
+import { BASEMAPS, DEFAULT_BASEMAP, PANES, basemapHasSeparateLabels, createMapPanes, mountBasemap, unmountBasemap, unmountLabels, setLabelsVisible } from '../utils/webgisBasemaps'
 
 const mapElement = ref(null)
-const map = ref(null)
-const basemapMode = ref('osm')
-let baseMapLayer = null
-let labelMapLayer = null
+// Instance Leaflet wajib shallowRef: ref() biasa membungkusnya dengan reactive proxy
+// sehingga setiap akses properti peta ikut dilacak Vue dan memperlambat render.
+const map = shallowRef(null)
+const basemapMode = ref(DEFAULT_BASEMAP)
 const labelsVisible = ref(true)
+const basemapOptions = Object.values(BASEMAPS).map(({ id, label, title }) => ({ id, label, title }))
+const hasSeparateLabels = computed(() => basemapHasSeparateLabels(basemapMode.value))
 const datasets = ref([])
 const planItems = ref([])
 const planCategoryFilter = ref('Semua')
@@ -34,8 +39,6 @@ const measureHint = computed(() => measureMode.value === 'distance' ? 'Klik titi
 const selectedFeature = ref(null)
 const activePanel = ref('layers')
 const defaultCenter = [-0.49, 115.76]
-const canvasRenderer = ref(null)
-const geoLayers = new Map()
 let resizeObserver
 
 const planCategoryOptions = computed(() => ['Semua', ...new Set(planItems.value.map(plan => plan.category).filter(Boolean))])
@@ -58,7 +61,7 @@ const planCategoryLabel = category => ({
   'Struktur Ruang': 'Struktur Ruang',
   'Kawasan Strategis': 'Kawasan Strategis',
 }[category] || category)
-const loadedFeatures = computed(() => layerItems.value.reduce((total, layer) => total + (layer.geojson?.features?.length || 0), 0))
+const loadedFeatures = computed(() => layerItems.value.reduce((total, layer) => total + (layer.featureCount || 0), 0))
 const activeLegendEntries = computed(() => {
   const entries = []
   const seen = new Set()
@@ -151,19 +154,36 @@ function normalizeFeatureCollection(response) {
   return null
 }
 
-function validFeature(feature) {
-  return feature?.type === 'Feature' && feature.geometry?.type && Array.isArray(feature.geometry.coordinates)
-}
+// ---------------------------------------------------------------------------
+// State non-reaktif untuk rendering peta.
+// Data GeoJSON dan objek Leaflet sengaja TIDAK disimpan di ref()/reactive():
+// proxy Vue pada ribuan feature adalah sumber lag utama sebelumnya.
+// ---------------------------------------------------------------------------
+const FEATURE_LIMIT = 5000
+const MAX_PARALLEL_LAYER_REQUESTS = 3
+const FILL_CAP_SEPARATE_LABELS = 0.42 // label berada di pane atas, fill boleh lebih terlihat
+const FILL_CAP_BAKED_LABELS = 0.12 // label menyatu dengan tile basemap: fill tetap tipis
+const POLYGON_OUTLINE_WEIGHT = 1.3
+let currentFillCap = basemapHasSeparateLabels(DEFAULT_BASEMAP) ? FILL_CAP_SEPARATE_LABELS : FILL_CAP_BAKED_LABELS
+let thematicRenderer = null
+let mountedBasemap = null
+let retiredBase = null
+let hasFocusedLayer = false
+let highlighted = []
+const geojsonCache = new Map() // id layer -> { features, bounds, rawCount }
+const inflightLoads = new Map() // id layer -> Promise (hindari request ganda)
+const layerStates = new Map() // id layer -> { group, builder }
+const fieldAliasCache = new Map() // id layer -> { nama field: alias }
 
-function makeLeafletLayer(layer, index) {
+function createStyleFn(layer, index) {
   const config = layer.defaultStyle?.style_config || layer.style || {}
   const color = config.color || config.strokeColor || palette[index % palette.length]
-  const fillColor = config.fillColor || color
   const weight = Number(config.weight ?? config.strokeWidth ?? 2)
   const fillOpacity = Number(config.fillOpacity ?? 0.68)
-  const styleForFeature = feature => {
+  const candidates = config.attributeCandidates || Object.keys(config.rulesByAttribute || {})
+  // Klasifikasi warna mengikuti konfigurasi backend (tidak diubah).
+  const colorFn = feature => {
     const properties = feature?.properties || {}
-    const candidates = config.attributeCandidates || Object.keys(config.rulesByAttribute || {})
     let resolved = null
     for (const key of candidates) {
       const actualKey = Object.keys(properties).find(name => name.toUpperCase() === String(key).toUpperCase())
@@ -178,102 +198,151 @@ function makeLeafletLayer(layer, index) {
         || (key === config.attribute ? (config.rules?.[rawCode] || config.rules?.[code]) : null)
       if (resolved) break
     }
-    // If the GDB stores coded domain values, use the exact numeric code map.
-    resolved = resolved || color
-    return { color: resolved, weight, opacity: 0.92, fillColor: resolved, fillOpacity }
+    return resolved || color
   }
-  const featureCollection = {
-    type: 'FeatureCollection',
-    features: (layer.geojson?.features || []).filter(validFeature),
-  }
-  const group = L.geoJSON(featureCollection, {
-    renderer: canvasRenderer.value,
-    // Sederhanakan vertex saat render pada skala layar; data GeoJSON asli tidak diubah.
-    smoothFactor: 1.5,
-    style: feature => {
-      const type = feature?.geometry?.type || ''
-      const isPolygon = type.includes('Polygon')
-      const resolved = styleForFeature(feature)
+  const styleFn = feature => {
+    const type = feature?.geometry?.type || ''
+    const resolved = colorFn(feature)
+    if (type.includes('Polygon')) {
+      // Fill tipis dan proporsional; outline lebih gelap dari warna kelas agar batas tegas.
       return {
-        ...resolved,
-        // Pertahankan warna standar setiap kelas objek. Garis tepi mengikuti
-        // warna klasifikasi (bukan abu-abu generik) agar batas poligon terbaca.
-        color: resolved.color,
-        weight: isPolygon ? Math.max(1, Math.min(weight, 1.25)) : resolved.weight,
-        opacity: isPolygon ? 0.88 : resolved.opacity,
-        // Fill dibuat ringan agar nama jalan/tempat pada basemap tetap terbaca.
-        fillOpacity: isPolygon ? Math.min(resolved.fillOpacity, 0.12) : 0.12,
-        lineCap: 'round',
-        lineJoin: 'round',
+        color: darkenColor(resolved), weight: POLYGON_OUTLINE_WEIGHT, opacity: 0.95,
+        fillColor: resolved, fillOpacity: Math.min(fillOpacity, currentFillCap),
+        lineCap: 'round', lineJoin: 'round',
       }
-    },
-    pointToLayer: (feature, latlng) => {
-      const resolved = styleForFeature(feature)
-      return L.circleMarker(latlng, { renderer: canvasRenderer.value, radius: Number(config.radius || 4), color: '#ffffff', weight: 1, fillColor: resolved.fillColor, fillOpacity: 0.95 })
-    },
-    onEachFeature: (feature, featureLayer) => {
-      featureLayer.on('click', () => {
-        selectFeature(layer, feature)
-      })
-    },
+    }
+    if (type.includes('Point')) {
+      return { color: '#ffffff', weight: 1, opacity: 1, fillColor: resolved, fillOpacity: 0.95 }
+    }
+    return {
+      color: resolved, weight: Math.min(Math.max(weight, 1.5), 4), opacity: 0.92,
+      fillColor: resolved, fillOpacity: 0.12, lineCap: 'round', lineJoin: 'round',
+    }
+  }
+  return { styleFn, colorFn, radius: Number(config.radius || 4) }
+}
+
+function createLayerState(layer, entry) {
+  const id = String(layer.id)
+  const index = Math.max(layerItems.value.findIndex(item => String(item.id) === id), 0)
+  const { styleFn, colorFn, radius } = createStyleFn(layer, index)
+  const identity = { id: layer.id, name: layer.name }
+  const group = L.geoJSON(null, {
+    pane: PANES.thematic,
+    renderer: thematicRenderer,
+    // Leaflet menyederhanakan vertex pada skala layar saat menggambar; data GeoJSON asli tidak diubah.
+    smoothFactor: 1.5,
+    style: styleFn,
+    pointToLayer: (feature, latlng) => L.circleMarker(latlng, {
+      pane: PANES.thematic, renderer: thematicRenderer, radius, color: '#ffffff', weight: 1, fillColor: colorFn(feature), fillOpacity: 0.95,
+    }),
   })
-  return group
+  // Satu listener pada grup (event delegation), bukan satu listener per feature.
+  group.on('click', event => {
+    if (measureMode.value) return
+    const feature = (event.propagatedFrom || event.layer)?.feature
+    if (feature) selectFeature(identity, feature)
+  })
+  const builder = createIncrementalBuilder({
+    items: entry.features,
+    addItem: feature => group.addData(feature),
+    shouldContinue: () => Boolean(map.value) && Boolean(activeLayers.value[id]),
+    onError: error => console.warn('[SIMTARU WebGIS] Satu objek dilewati karena geometri tidak dapat digambar', id, error),
+  })
+  return { group, builder }
 }
 
 async function selectFeature(layer, feature) {
   selectedFeature.value = { layerId: layer.id, layerName: layer.name, geometryType: feature.geometry?.type || 'Unknown', properties: feature.properties || {} }
   activePanel.value = 'identify'
+  const key = String(layer.id)
+  if (fieldAliasCache.has(key)) { fieldAliasMap.value = fieldAliasCache.get(key); return }
   fieldAliasMap.value = {}
   try {
     const response = await simtaruApi.gis.publicLayerFields(layer.id, { per_page: 200 })
     const fields = getRows(response)
-    fieldAliasMap.value = Object.fromEntries(fields.filter(field => field?.name && field?.alias).map(field => [field.name, field.alias]))
+    const aliases = Object.fromEntries(fields.filter(field => field?.name && field?.alias).map(field => [field.name, field.alias]))
+    fieldAliasCache.set(key, aliases)
+    fieldAliasMap.value = aliases
   } catch (error) {
     console.warn('[SIMTARU WebGIS] Alias field tidak dapat dimuat', error)
   }
 }
 
-async function fetchLayerGeoJson(layer) {
-  if (layer.geojsonLoaded || layer.geojsonLoading) return
-  layer.geojsonLoading = true
-  layer.loadError = ''
-  loadingLayerIds.value = [...loadingLayerIds.value, String(layer.id)]
-  try {
-    const response = await simtaruApi.gis.publicFeaturesGeoJson(layer.id, { limit: 5000 })
-    const featureCollection = normalizeFeatureCollection(unwrap(response))
-      || normalizeFeatureCollection(response?.data)
-      || normalizeFeatureCollection(response)
-    if (!featureCollection) {
-      throw new Error('Respons endpoint bukan GeoJSON FeatureCollection yang dikenali.')
+function markBusy(id) { loadingLayerIds.value = [...loadingLayerIds.value, id] }
+function unmarkBusy(id) {
+  const next = [...loadingLayerIds.value]
+  const at = next.indexOf(id)
+  if (at >= 0) next.splice(at, 1)
+  loadingLayerIds.value = next
+}
+
+// Data layer dimuat sekali dan di-cache. Request yang sedang berjalan dipakai bersama.
+function loadLayerData(layer) {
+  const id = String(layer.id)
+  if (geojsonCache.has(id)) return Promise.resolve(geojsonCache.get(id))
+  if (inflightLoads.has(id)) return inflightLoads.get(id)
+  const task = (async () => {
+    layer.loadError = ''
+    try {
+      const response = await simtaruApi.gis.publicFeaturesGeoJson(layer.id, { limit: FEATURE_LIMIT })
+      const collection = normalizeFeatureCollection(unwrap(response))
+        || normalizeFeatureCollection(response?.data)
+        || normalizeFeatureCollection(response)
+      if (!collection) throw new Error('Respons endpoint bukan GeoJSON FeatureCollection yang dikenali.')
+      const features = collection.features.filter(validFeature)
+      const entry = { features, bounds: featuresBounds(features), rawCount: collection.features.length }
+      geojsonCache.set(id, entry)
+      layer.geojsonLoaded = true
+      layer.featureCount = features.length
+      if (!features.length) layer.loadError = 'GeoJSON diterima, tetapi tidak berisi geometri yang dapat digambar.'
+      if (collection.features.length >= FEATURE_LIMIT) {
+        console.warn(`[SIMTARU WebGIS] Layer ${id} mencapai batas ${FEATURE_LIMIT} objek per permintaan; kemungkinan ada objek yang belum dimuat.`)
+      }
+      return entry
+    } catch (error) {
+      layer.loadError = apiMessage(error, 'GeoJSON gagal dimuat.')
+      mapError.value = `${layer.name}: ${layer.loadError}`
+      console.error('[SIMTARU WebGIS] GeoJSON gagal dimuat', layer.id, error)
+      return null
     }
-    layer.geojson = featureCollection
-    layer.geojsonLoaded = true
-    layer.featureCount = featureCollection.features.filter(validFeature).length
-    if (layer.featureCount === 0) layer.loadError = 'GeoJSON diterima, tetapi tidak berisi geometri yang dapat digambar.'
-  } catch (error) {
-    layer.loadError = apiMessage(error, 'GeoJSON gagal dimuat.')
-    mapError.value = `${layer.name}: ${layer.loadError}`
-    console.error('[SIMTARU WebGIS] GeoJSON gagal dimuat', layer.id, error)
-  } finally {
-    layer.geojsonLoading = false
-    loadingLayerIds.value = loadingLayerIds.value.filter(id => id !== String(layer.id))
-  }
+  })().finally(() => inflightLoads.delete(id))
+  inflightLoads.set(id, task)
+  return task
+}
+
+function boundsForIds(ids) {
+  const bounds = L.latLngBounds([])
+  ids.forEach(id => {
+    const box = geojsonCache.get(String(id))?.bounds
+    if (box) bounds.extend(L.latLngBounds([box[0], box[1]], [box[2], box[3]]))
+  })
+  return bounds
+}
+
+function removeGroup(id) {
+  const state = layerStates.get(String(id))
+  if (state && map.value?.hasLayer(state.group)) map.value.removeLayer(state.group)
 }
 
 async function showLayer(layer) {
-  await fetchLayerGeoJson(layer)
-  if (!map.value || !layer.geojsonLoaded || layer.loadError) return
-  let leafletLayer = geoLayers.get(String(layer.id))
-  if (!leafletLayer) {
-    const index = layerItems.value.findIndex(item => String(item.id) === String(layer.id))
-    leafletLayer = makeLeafletLayer(layer, Math.max(index, 0))
-    geoLayers.set(String(layer.id), leafletLayer)
-  }
-  if (!map.value.hasLayer(leafletLayer)) leafletLayer.addTo(map.value)
-  const bounds = leafletLayer.getBounds?.()
-  if (bounds?.isValid() && !map.value._simtaruHasFocusedLayer) {
-    map.value.fitBounds(bounds.pad(0.12), { maxZoom: 15, animate: false })
-    map.value._simtaruHasFocusedLayer = true
+  const id = String(layer.id)
+  markBusy(id)
+  try {
+    const entry = await loadLayerData(layer)
+    // Pengguna bisa mematikan layer saat data masih diunduh: jangan menampilkan layer "hantu".
+    if (!entry || layer.loadError || !map.value || !activeLayers.value[id]) return
+    let state = layerStates.get(id)
+    if (!state) { state = createLayerState(layer, entry); layerStates.set(id, state) }
+    if (!map.value.hasLayer(state.group)) state.group.addTo(map.value)
+    if (!hasFocusedLayer) {
+      const bounds = boundsForIds([id])
+      if (bounds.isValid()) { map.value.fitBounds(bounds.pad(0.12), { maxZoom: 15, animate: false }); hasFocusedLayer = true }
+    }
+    // Feature ditambahkan bertahap (time-sliced) sehingga drag/zoom tetap responsif.
+    await state.builder.run()
+  } finally {
+    unmarkBusy(id)
   }
 }
 
@@ -281,11 +350,7 @@ async function toggleLayer(layer) {
   const id = String(layer.id)
   const next = !activeLayers.value[id]
   activeLayers.value = { ...activeLayers.value, [id]: next }
-  if (!next) {
-    const existing = geoLayers.get(id)
-    if (existing && map.value?.hasLayer(existing)) map.value.removeLayer(existing)
-    return
-  }
+  if (!next) { removeGroup(id); return }
   await showLayer(layer)
 }
 
@@ -299,104 +364,108 @@ async function togglePlanLayer(plan) {
   }
   await toggleLayer(layer)
   if (activeLayers.value[String(layer.id)]) {
-    await nextTick()
-    const drawn = geoLayers.get(String(layer.id))
-    const bounds = drawn?.getBounds?.()
-    if (bounds?.isValid()) map.value?.fitBounds(bounds.pad(0.12), { maxZoom: 15 })
+    const bounds = boundsForIds([layer.id])
+    if (bounds.isValid()) map.value?.fitBounds(bounds.pad(0.12), { maxZoom: 15 })
   }
+}
+
+// ---------------------------------------------------------------------------
+// Basemap + label (basemap di pane bawah, label di pane atas)
+// ---------------------------------------------------------------------------
+function restyleThematic() {
+  for (const state of layerStates.values()) state.group.resetStyle()
+}
+
+function applyBasemapSideEffects() {
+  if (!map.value) return
+  setLabelsVisible(map.value, labelsVisible.value)
+  const nextCap = basemapHasSeparateLabels(basemapMode.value) ? FILL_CAP_SEPARATE_LABELS : FILL_CAP_BAKED_LABELS
+  if (nextCap !== currentFillCap) { currentFillCap = nextCap; restyleThematic() }
+}
+
+function flushRetiredBase() {
+  retiredBase?.remove()
+  retiredBase = null
+}
+
+// Basemap lama dipertahankan sampai basemap baru selesai dimuat agar tidak berkedip.
+function retireBase(oldBase, newBase) {
+  flushRetiredBase()
+  if (!oldBase) return
+  let timer = null
+  const remove = () => {
+    clearTimeout(timer)
+    newBase.off('load', remove)
+    if (map.value?.hasLayer(oldBase)) map.value.removeLayer(oldBase)
+    if (retiredBase?.layer === oldBase) retiredBase = null
+  }
+  timer = setTimeout(remove, 2000)
+  newBase.on('load', remove)
+  retiredBase = { layer: oldBase, remove }
 }
 
 function setBasemapMode(mode) {
+  if (!BASEMAPS[mode]) return
   basemapMode.value = mode
   if (!map.value || !selectedPlanType.value) return
-
-  if (baseMapLayer && map.value.hasLayer(baseMapLayer)) map.value.removeLayer(baseMapLayer)
-
-  const commonOptions = {
-    maxZoom: 19,
-    maxNativeZoom: 19,
-    keepBuffer: 2,
-    updateWhenIdle: true,
-    updateWhenZooming: false,
-    detectRetina: false,
-    crossOrigin: true,
+  const previous = mountedBasemap
+  flushRetiredBase()
+  mountedBasemap = mountBasemap(map.value, mode)
+  if (previous) {
+    unmountLabels(map.value, previous)
+    retireBase(previous.base, mountedBasemap.base)
   }
-
-  if (mode === 'esri') {
-    baseMapLayer = L.tileLayer(
-      'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
-      {
-        ...commonOptions,
-        attribution: 'Tiles &copy; Esri, HERE, Garmin, USGS, Intermap, INCREMENT P, NRCan, Esri Japan, METI, Esri China (Hong Kong), Esri Korea, Esri (Thailand), NGCC, and the GIS User Community',
-      },
-    )
-  } else {
-    // OpenStreetMap Standard memuat label jalan/tempat secara langsung dan tidak
-    // memerlukan API key. Hindari CARTO tiles yang pada deployment ini meminta key.
-    baseMapLayer = L.tileLayer(
-      'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
-      {
-        ...commonOptions,
-        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>',
-      },
-    )
-  }
-
-  baseMapLayer.setZIndex(200)
-  baseMapLayer.addTo(map.value)
+  applyBasemapSideEffects() // layer tematik tidak dilepas saat basemap diganti
 }
 
 function toggleMapLabels() {
-  // Label merupakan bagian dari tile OSM/Esri; keterbacaannya dikontrol
-  // melalui transparansi fill polygon, bukan meminta tile label pihak ketiga.
   labelsVisible.value = !labelsVisible.value
-  if (!map.value || !selectedPlanType.value) return
-  if (baseMapLayer) baseMapLayer.setOpacity(labelsVisible.value ? 1 : 0.72)
+  if (map.value) setLabelsVisible(map.value, labelsVisible.value)
 }
 
 function enableBaseMap() {
-  if (!map.value || !selectedPlanType.value) return
-  setBasemapMode(basemapMode.value)
+  if (!map.value || !selectedPlanType.value || mountedBasemap) return
+  mountedBasemap = mountBasemap(map.value, basemapMode.value)
+  applyBasemapSideEffects()
 }
 
 function disableBaseMap() {
-  if (baseMapLayer && map.value?.hasLayer(baseMapLayer)) map.value.removeLayer(baseMapLayer)
-  baseMapLayer = null
+  flushRetiredBase()
+  if (map.value && mountedBasemap) unmountBasemap(map.value, mountedBasemap)
+  mountedBasemap = null
 }
 
-function resetPlanType() {
-  for (const drawn of geoLayers.values()) {
-    if (map.value?.hasLayer(drawn)) map.value.removeLayer(drawn)
-  }
+// ---------------------------------------------------------------------------
+// Pemilihan jenis rencana, pemuatan awal, dan layer massal
+// ---------------------------------------------------------------------------
+function clearHighlight() {
+  highlighted.forEach(({ group, item }) => { try { group.resetStyle(item) } catch { /* layer sudah dilepas */ } })
+  highlighted = []
+}
+
+function clearAllThematic() {
+  for (const id of layerStates.keys()) removeGroup(id)
   activeLayers.value = Object.fromEntries(layerItems.value.map(layer => [String(layer.id), false]))
+  clearHighlight()
   selectedFeature.value = null
   featureSearchResults.value = []
   layerSearch.value = ''
   planCategoryFilter.value = 'Semua'
   mapError.value = ''
+  hasFocusedLayer = false
+}
+
+function resetPlanType() {
+  clearAllThematic()
   selectedPlanType.value = null
   disableBaseMap()
-  if (map.value) {
-    map.value._simtaruHasFocusedLayer = false
-    map.value.setView(defaultCenter, 11)
-  }
+  if (map.value) map.value.setView(defaultCenter, 11)
 }
 
 async function selectPlanType(type) {
   // Pastikan pergantian RTRW/RDTR tidak meninggalkan fitur tipe sebelumnya di peta.
-  for (const drawn of geoLayers.values()) {
-    if (map.value?.hasLayer(drawn)) map.value.removeLayer(drawn)
-  }
-  activeLayers.value = Object.fromEntries(layerItems.value.map(layer => [String(layer.id), false]))
-  selectedFeature.value = null
-  featureSearchResults.value = []
-  layerSearch.value = ''
-  planCategoryFilter.value = 'Semua'
-  mapError.value = ''
-  if (map.value) {
-    map.value._simtaruHasFocusedLayer = false
-    map.value.setView(defaultCenter, 11)
-  }
+  clearAllThematic()
+  if (map.value) map.value.setView(defaultCenter, 11)
   selectedPlanType.value = type
   await nextTick()
   enableBaseMap()
@@ -411,25 +480,17 @@ async function toggleAllFilteredLayers() {
   ids.forEach(id => { nextState[id] = shouldEnable })
   activeLayers.value = nextState
 
-  for (const id of ids) {
-    const layer = layerItems.value.find(item => String(item.id) === id)
-    if (!layer) continue
-    const drawn = geoLayers.get(id)
-    if (!shouldEnable) {
-      if (drawn && map.value?.hasLayer(drawn)) map.value.removeLayer(drawn)
-    } else {
-      await showLayer(layer)
-    }
-  }
-  if (shouldEnable) {
-    await nextTick()
-    const bounds = L.latLngBounds([])
-    ids.forEach(id => {
-      const drawn = geoLayers.get(id)
-      if (drawn?.getBounds?.().isValid()) bounds.extend(drawn.getBounds())
-    })
-    if (bounds.isValid()) map.value?.fitBounds(bounds.pad(0.12), { maxZoom: 15 })
-  }
+  if (!shouldEnable) { ids.forEach(removeGroup); return }
+
+  const layers = ids.map(id => layerItems.value.find(item => String(item.id) === id)).filter(Boolean)
+  // Unduh paralel dengan batas konkurensi, lalu bangun layer bertahap.
+  ids.forEach(markBusy)
+  try { await runWithLimit(layers, MAX_PARALLEL_LAYER_REQUESTS, layer => loadLayerData(layer)) }
+  finally { ids.forEach(unmarkBusy) }
+  if (!ids.some(id => activeLayers.value[id])) return
+  const bounds = boundsForIds(ids)
+  if (bounds.isValid()) { map.value?.fitBounds(bounds.pad(0.12), { maxZoom: 15 }); hasFocusedLayer = true }
+  await Promise.all(layers.map(layer => showLayer(layer)))
 }
 
 async function loadGis({ refresh = false } = {}) {
@@ -439,15 +500,12 @@ async function loadGis({ refresh = false } = {}) {
   selectedFeature.value = null
   try {
     if (refresh) {
-      for (const group of geoLayers.values()) map.value?.removeLayer(group)
-      geoLayers.clear()
-      layerItems.value.forEach(layer => {
-        layer.geojson = null
-        layer.geojsonLoaded = false
-        layer.geojsonLoading = false
-        layer.featureCount = 0
-        layer.loadError = ''
-      })
+      for (const id of [...layerStates.keys()]) removeGroup(id)
+      layerStates.clear()
+      geojsonCache.clear()
+      fieldAliasCache.clear()
+      clearHighlight()
+      hasFocusedLayer = false
     }
     const [datasetResponse, planResponse] = await Promise.all([
       simtaruApi.gis.publicDatasets({ per_page: 100, status: 'imported' }),
@@ -456,10 +514,12 @@ async function loadGis({ refresh = false } = {}) {
     const datasetRows = getRows(datasetResponse)
     datasets.value = datasetRows
     planItems.value = getRows(planResponse)
+    // Daftar layer tiap dataset diminta paralel (sebelumnya berurutan satu per satu).
+    const layerGroups = await Promise.all(datasetRows.map(dataset =>
+      simtaruApi.gis.publicLayers(dataset.id, { per_page: 100 }).then(getRows)))
     const collected = []
-    for (const dataset of datasetRows) {
-      const layers = getRows(await simtaruApi.gis.publicLayers(dataset.id, { per_page: 100 }))
-      for (const layer of layers) {
+    datasetRows.forEach((dataset, datasetIndex) => {
+      for (const layer of layerGroups[datasetIndex]) {
         const linkedPlans = planItems.value.filter(plan => String(plan.layer?.id || '') === String(layer.id))
         if (!linkedPlans.length) continue
         collected.push({
@@ -468,14 +528,12 @@ async function loadGis({ refresh = false } = {}) {
           name: layer.name || layer.layer_name || `Layer ${layer.id}`,
           datasetName: dataset.name || dataset.title || 'Dataset GIS',
           linkedPlans,
-          geojson: null,
           geojsonLoaded: false,
-          geojsonLoading: false,
           featureCount: 0,
           loadError: '',
         })
       }
-    }
+    })
     layerItems.value = collected
     const states = {}
     collected.forEach(layer => { states[layer.id] = false })
@@ -521,16 +579,16 @@ async function focusSearchResult(result) {
   const bounds = group.getBounds()
   if (bounds.isValid()) map.value?.fitBounds(bounds.pad(0.25), { maxZoom: 16 })
   await selectFeature(result.layer, feature)
-  if (activeLayers.value[result.layer.id]) {
-    const drawn = geoLayers.get(String(result.layer.id))
-    if (drawn && map.value?.hasLayer(drawn)) {
-      drawn.eachLayer(item => {
-        if (String(item.feature?.id || item.feature?.properties?.feature_code || '') === String(feature.id || feature.properties?.feature_code || '')) {
-          item.setStyle?.({ color: '#e34b37', weight: 4, fillOpacity: .5 })
-          item.openPopup?.()
-        }
-      })
-    }
+  clearHighlight()
+  const state = layerStates.get(String(result.layer.id))
+  const key = String(feature.id || feature.properties?.feature_code || '')
+  if (key && state && activeLayers.value[result.layer.id] && map.value?.hasLayer(state.group)) {
+    state.group.eachLayer(item => {
+      if (String(item.feature?.id || item.feature?.properties?.feature_code || '') === key) {
+        item.setStyle?.({ color: '#e34b37', weight: 4, fillOpacity: .5 })
+        highlighted.push({ group: state.group, item })
+      }
+    })
   }
 }
 
@@ -589,9 +647,9 @@ function handleMeasureClick(event) {
   measurePoints.value = [...measurePoints.value, event.latlng]
   if (measureLayer.value) measureLayer.value.remove()
   if (measureMode.value === 'distance') {
-    measureLayer.value = L.polyline(measurePoints.value, { color: '#d18b27', weight: 3, dashArray: '6 5' }).addTo(map.value)
+    measureLayer.value = L.polyline(measurePoints.value, { pane: PANES.measure, interactive: false, color: '#d18b27', weight: 3, dashArray: '6 5' }).addTo(map.value)
   } else {
-    measureLayer.value = L.polygon(measurePoints.value, { color: '#d18b27', weight: 3, fillOpacity: .12, dashArray: '6 5' }).addTo(map.value)
+    measureLayer.value = L.polygon(measurePoints.value, { pane: PANES.measure, interactive: false, color: '#d18b27', weight: 3, fillOpacity: .12, dashArray: '6 5' }).addTo(map.value)
   }
 }
 
@@ -604,10 +662,8 @@ function handleMeasureDoubleClick() {
 
 function resetView() {
   if (!map.value) return
-  const bounds = L.latLngBounds([])
-  for (const [id, layer] of geoLayers) {
-    if (activeLayers.value[id] && layer.getBounds?.().isValid()) bounds.extend(layer.getBounds())
-  }
+  const activeIds = Object.keys(activeLayers.value).filter(id => activeLayers.value[id])
+  const bounds = boundsForIds(activeIds)
   if (bounds.isValid()) map.value.fitBounds(bounds.pad(0.12), { maxZoom: 15 })
   else map.value.setView(defaultCenter, 11)
 }
@@ -627,6 +683,7 @@ onMounted(async () => {
   map.value = L.map(mapElement.value, {
     center: defaultCenter,
     zoom: 11,
+    maxZoom: 19,
     zoomControl: false,
     preferCanvas: true,
     renderer: L.canvas({ padding: 0.25 }),
@@ -638,7 +695,9 @@ onMounted(async () => {
     wheelDebounceTime: 80,
     wheelPxPerZoomLevel: 120,
   })
-  canvasRenderer.value = L.canvas({ padding: 0.25 })
+  // Urutan: basemap (200) < layer tematik (400) < pengukuran (430) < label (450).
+  createMapPanes(map.value)
+  thematicRenderer = L.canvas({ pane: PANES.thematic, padding: 0.25, tolerance: 3 })
   L.control.zoom({ position: 'topright' }).addTo(map.value)
   map.value.on('click', handleMeasureClick)
   map.value.on('dblclick', handleMeasureDoubleClick)
@@ -654,9 +713,20 @@ onBeforeUnmount(() => {
   resizeObserver?.disconnect()
   clearMeasurement()
   disableBaseMap()
-  if (map.value) map.value.remove()
+  layerStates.clear()
+  geojsonCache.clear()
+  fieldAliasCache.clear()
+  if (map.value) {
+    // Leaflet tidak membatalkan redraw canvas yang tertunda saat map.remove(); tanpa ini
+    // muncul "Cannot read properties of undefined (reading 'save')" di konsol saat pindah halaman.
+    const renderers = [map.value._renderer, thematicRenderer, ...Object.values(map.value._paneRenderers || {})].filter(Boolean)
+    map.value.remove()
+    renderers.forEach(renderer => {
+      if (renderer._redrawRequest) { L.Util.cancelAnimFrame(renderer._redrawRequest); renderer._redrawRequest = null }
+    })
+  }
+  thematicRenderer = null
   map.value = null
-  geoLayers.clear()
 })
 </script>
 
@@ -699,8 +769,8 @@ onBeforeUnmount(() => {
         <div class="webgis-map-canvas simtaru-map-stack">
           <div ref="mapElement" class="simtaru-leaflet-map"></div>
           <div v-if="selectedPlanType" class="simtaru-basemap-switch" role="group" aria-label="Pengaturan tampilan peta">
-            <button :class="{ active: basemapMode === 'osm' }" @click="setBasemapMode('osm')" title="OpenStreetMap dengan nama jalan dan tempat">OpenStreetMap</button>
-            <button :class="{ active: basemapMode === 'esri' }" @click="setBasemapMode('esri')" title="Esri World Street Map dengan nama jalan dan tempat">Esri Streets</button>
+            <button v-for="option in basemapOptions" :key="option.id" type="button" :class="{ active: basemapMode === option.id }" :title="option.title" @click="setBasemapMode(option.id)">{{ option.label }}</button>
+            <button type="button" class="is-toggle" :class="{ active: labelsVisible && hasSeparateLabels }" :disabled="!hasSeparateLabels" :aria-pressed="String(labelsVisible && hasSeparateLabels)" :title="hasSeparateLabels ? 'Tampilkan atau sembunyikan label jalan, sungai, dan permukiman' : 'Label OpenStreetMap menyatu dengan peta dasar'" @click="toggleMapLabels">Label</button>
           </div>
           <div v-if="activeLegendEntries.length && selectedPlanType" class="simtaru-map-legend">
             <strong>Legenda layer aktif</strong>
@@ -791,18 +861,28 @@ onBeforeUnmount(() => {
 .simtaru-leaflet-map :deep(.leaflet-control-attribution){font-size:9px;line-height:1.35;background:rgba(255,255,255,.9);padding:3px 6px}
 .simtaru-leaflet-map :deep(.leaflet-control-zoom){border:1px solid #dbe4ed!important;border-radius:8px;overflow:hidden;box-shadow:0 4px 14px rgba(20,43,73,.12)}
 .simtaru-leaflet-map :deep(.leaflet-control-zoom a){color:#294e75}
-.simtaru-leaflet-map :deep(.leaflet-tile){filter:saturate(1.04) contrast(1.02)}
-.simtaru-basemap-switch{position:absolute;z-index:20;top:14px;left:14px;display:flex;gap:3px;padding:4px;border:1px solid rgba(209,219,230,.9);border-radius:10px;background:rgba(255,255,255,.96);box-shadow:0 5px 18px rgba(20,43,73,.13);backdrop-filter:blur(10px)}
+/* Label OSM (nama permukiman, jalan, sungai) di pane label; tidak menangkap klik. */
+.simtaru-leaflet-map :deep(.simtaru-osm-label){pointer-events:none;background:none;border:0}
+.simtaru-leaflet-map :deep(.simtaru-osm-label span){position:absolute;left:0;top:0;transform:translate(-50%,-50%);white-space:nowrap;line-height:1;font-family:inherit;font-weight:700;letter-spacing:.01em}
+.simtaru-leaflet-map :deep(.simtaru-osm-label.is-light span){color:#1f2d3d;text-shadow:-1px -1px 0 #fff,1px -1px 0 #fff,-1px 1px 0 #fff,1px 1px 0 #fff,0 0 3px #fff,0 0 5px #fff}
+.simtaru-leaflet-map :deep(.simtaru-osm-label.is-light.is-road span){color:#3b4754;font-weight:600}
+.simtaru-leaflet-map :deep(.simtaru-osm-label.is-light.is-water span){color:#1d6aa5;font-style:italic;font-weight:600}
+.simtaru-leaflet-map :deep(.simtaru-osm-label.is-dark span){color:#fff;text-shadow:-1px -1px 0 #0b1623,1px -1px 0 #0b1623,-1px 1px 0 #0b1623,1px 1px 0 #0b1623,0 0 4px #0b1623}
+.simtaru-leaflet-map :deep(.simtaru-osm-label.is-dark.is-road span){color:#ffe9a8;font-weight:600}
+.simtaru-leaflet-map :deep(.simtaru-osm-label.is-dark.is-water span){color:#a8d8ff;font-style:italic;font-weight:600}
+/* Tanpa CSS filter pada tile: filter per tile memaksa komposit GPU dan memperlambat drag/zoom. */
+.simtaru-leaflet-map :deep(.leaflet-pane.leaflet-simtaruLabels-pane){pointer-events:none}
+.simtaru-basemap-switch{position:absolute;z-index:20;top:14px;left:14px;display:flex;gap:3px;padding:4px;border:1px solid rgba(209,219,230,.9);border-radius:10px;background:rgba(255,255,255,.96);box-shadow:0 5px 18px rgba(20,43,73,.13)}
 .simtaru-basemap-switch button{border:0;border-radius:7px;padding:7px 11px;background:transparent;color:#60738a;font-size:10px;font-weight:800;cursor:pointer;white-space:nowrap}
 .simtaru-basemap-switch button.active{background:#173f70;color:#fff;box-shadow:0 2px 6px rgba(23,63,112,.2)}
-.simtaru-basemap-switch button:last-child{border-left:1px solid #e3eaf1;margin-left:2px;padding-left:10px}.simtaru-basemap-switch button:last-child.active{background:#eaf3ff;color:#1d568d;box-shadow:none}
-.simtaru-map-legend{position:absolute;z-index:20;left:14px;bottom:14px;display:grid;gap:6px;min-width:150px;max-width:220px;max-height:220px;overflow:auto;padding:11px 12px;border:1px solid rgba(211,220,230,.9);border-radius:10px;background:rgba(255,255,255,.96);box-shadow:0 5px 18px rgba(20,43,73,.13);backdrop-filter:blur(10px)}
+.simtaru-basemap-switch button.is-toggle{border-left:1px solid #e3eaf1;margin-left:2px;padding-left:10px}.simtaru-basemap-switch button.is-toggle.active{background:#eaf3ff;color:#1d568d;box-shadow:none}.simtaru-basemap-switch button:disabled{opacity:.45;cursor:not-allowed}
+.simtaru-map-legend{position:absolute;z-index:20;left:14px;bottom:14px;display:grid;gap:6px;min-width:150px;max-width:220px;max-height:220px;overflow:auto;padding:11px 12px;border:1px solid rgba(211,220,230,.9);border-radius:10px;background:rgba(255,255,255,.96);box-shadow:0 5px 18px rgba(20,43,73,.13)}
 .simtaru-map-legend>strong{font-size:10px;color:#243e5e}
 .simtaru-legend-item{display:flex;align-items:center;gap:7px;min-width:0}
 .simtaru-legend-item>span{width:12px;height:12px;flex:none;border:1px solid rgba(40,55,70,.35);border-radius:3px}
 .simtaru-legend-item small,.simtaru-legend-more{font-size:9px;line-height:1.3;color:#586b80;overflow-wrap:anywhere}
-.simtaru-loading-overlay{position:absolute;inset:0;z-index:800;background:rgba(240,245,249,.66);backdrop-filter:blur(2px);display:flex;align-items:center;justify-content:center;flex-direction:column;gap:8px;pointer-events:none}
-.simtaru-loading-overlay strong{font-size:13px;color:var(--color-primary)}.simtaru-loading-overlay small{font-size:11px;color:#64748b}
+.simtaru-loading-overlay{position:absolute;inset:0;z-index:800;background:rgba(240,245,249,.66);display:flex;align-items:center;justify-content:center;flex-direction:column;gap:8px;pointer-events:none}
+.simtaru-loading-overlay strong{font-size:13px;color:#17366b}.simtaru-loading-overlay small{font-size:11px;color:#64748b}
 .simtaru-layer-spinner{animation:simtaru-spin .8s linear infinite;color:#bd9b32;flex-shrink:0}
 @keyframes simtaru-spin{to{transform:rotate(360deg)}}
 .webgis-error{color:#b23d38;font-size:11px;margin:8px 0}.webgis-feature-info{margin-top:12px;border-top:1px solid #e8edf4;padding-top:12px;font-size:11px}.identify-feature-heading{display:flex;align-items:center;gap:10px;padding:3px 0 10px}.identify-feature-icon{display:grid;place-items:center;width:34px;height:34px;flex:none;border-radius:10px;background:#edf3fa;color:#315b91}.identify-feature-title{display:grid;gap:3px;min-width:0}.identify-feature-title strong{color:#203d63;font-size:12px;line-height:1.45}.identify-feature-title small{color:#8a98aa;font-size:9px}.identify-feature-meta{display:flex;flex-wrap:wrap;gap:6px;margin:2px 0 14px}.identify-feature-meta span{padding:5px 8px;border-radius:20px;background:#f0f4f8;color:#526984;font-size:9px;font-weight:750}.identify-property-group{margin:12px 0 0;padding-top:10px;border-top:1px solid #edf0f4}.identify-property-group h4{margin:0 0 7px;color:#a18437;font-size:9px;font-weight:900;letter-spacing:.5px;text-transform:uppercase}.identify-property-group dl{display:grid;gap:0;margin:0}.identify-property-row{display:grid;grid-template-columns:minmax(95px,.8fr) minmax(0,1.2fr);gap:10px;padding:7px 0;border-bottom:1px solid #f0f2f5}.identify-property-row dt{color:#8492a4;font-size:9px;line-height:1.55}.identify-property-row dd{margin:0;color:#344d6a;font-size:10px;font-weight:700;line-height:1.6;overflow-wrap:anywhere;text-align:right}.webgis-empty-identify{font-size:11px;color:#8491a2;margin-top:12px}

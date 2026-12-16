@@ -1,5 +1,21 @@
 <script setup>
+import { onMounted, ref } from 'vue'
 import { Layers3, MapPin, Mail } from 'lucide-vue-next'
+import { simtaruApi } from '@/services/simtaru'
+import { unwrap } from '@/services/api'
+
+const logoUrl = ref('')
+
+async function loadBranding() {
+  try {
+    const content = unwrap(await simtaruApi.siteContent.publicIndex()) || {}
+    logoUrl.value = content['branding.logo']?.url || ''
+  } catch {
+    logoUrl.value = ''
+  }
+}
+
+onMounted(loadBranding)
 </script>
 
 <template>
@@ -8,7 +24,14 @@ import { Layers3, MapPin, Mail } from 'lucide-vue-next'
       <div>
         <div class="public-footer__brand">
           <span class="public-footer__brand-mark">
-            <Layers3 :size="22" />
+            <img
+              v-if="logoUrl"
+              :src="logoUrl"
+              alt="Logo SIMTARU"
+              class="public-footer__brand-logo"
+              @error="logoUrl = ''"
+            />
+            <Layers3 v-else :size="22" />
           </span>
           <strong>SIMTARU</strong>
         </div>
@@ -52,3 +75,13 @@ import { Layers3, MapPin, Mail } from 'lucide-vue-next'
     </div>
   </footer>
 </template>
+
+<style scoped>
+.public-footer__brand-logo {
+  width: 100%;
+  height: 100%;
+  padding: 5px;
+  border-radius: inherit;
+  object-fit: contain;
+}
+</style>

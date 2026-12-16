@@ -61,6 +61,13 @@ const navigationGroups = [
       { label: 'Layanan Pengaduan', to: '/pengaduan' },
     ],
   },
+  {
+    label: 'Publikasi',
+    items: [
+      { label: 'Galeri', to: '/galeri' },
+      { label: 'Video', to: '/video' },
+    ],
+  },
 ]
 
 const informationGroup = {
