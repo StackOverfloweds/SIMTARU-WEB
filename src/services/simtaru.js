@@ -3,6 +3,23 @@ import api from './api'
 // Endpoint map mengikuti routes/api.php yang diberikan.
 // API_BASE_URL default: http://127.0.0.1:8000/api/v1
 export const simtaruApi = {
+  siteContent: {
+    publicIndex: () => api.get('/public/site-content'),
+    adminList: () => api.get('/site-content'),
+    update: (payload) => api.put('/site-content', payload),
+    uploadOrganizationPhoto: (id, payload) => (
+      api.post(`/site-content/organization/${id}/photo`, payload)
+    ),
+    uploadLogo: (payload) => api.post('/site-content/logo', payload),
+    removeLogo: () => api.delete('/site-content/logo'),
+  },
+  permitApplications: {
+    mine: (params = {}) => api.get('/permit-applications/mine', { params }),
+    submit: (payload) => api.post('/permit-applications', payload),
+    list: (params = {}) => api.get('/permit-applications', { params }),
+    updateStatus: (id, payload) => api.put(`/permit-applications/${id}/status`, payload),
+    download: (id) => api.get(`/permit-applications/${id}/download`, { responseType: 'blob' }),
+  },
   heroSlides: {
     publicList: () => api.get('/public/hero-slides'),
     list: () => api.get('/hero-slides'),
@@ -47,6 +64,18 @@ export const simtaruApi = {
     update: (id, payload) => api.put(`/auth/users/${id}`, payload),
     remove: (id) => api.delete(`/auth/users/${id}`),
     syncRoles: (id, role_ids) => api.put(`/auth/users/${id}/roles`, { role_ids }),
+  },
+  gallery: {
+    publicCategories: () => api.get('/public/gallery/categories'),
+    publicList: (params = {}) => api.get('/public/gallery', { params }),
+    list: (params = {}) => api.get('/gallery', { params }),
+    categories: () => api.get('/gallery/categories'),
+    createCategory: (payload) => api.post('/gallery/categories', payload),
+    updateCategory: (id, payload) => api.put(`/gallery/categories/${id}`, payload),
+    removeCategory: (id) => api.delete(`/gallery/categories/${id}`),
+    create: (payload) => api.post('/gallery/media', payload, { headers: { 'Content-Type': 'multipart/form-data' } }),
+    update: (id, payload) => api.post(`/gallery/media/${id}`, payload, { headers: { 'Content-Type': 'multipart/form-data' } }),
+    remove: (id) => api.delete(`/gallery/media/${id}`),
   },
   news: {
     publicList: (params = {}) => api.get('/public/news', { params }),
