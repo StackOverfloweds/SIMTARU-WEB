@@ -25,3 +25,7 @@ dist-ssr
 
 .env.development
 .env
+
+.editorconfig
+.prettierignore
+.prettierrc.json

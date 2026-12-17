@@ -22,10 +22,21 @@ import PermissionManagement from '../pages/admin/PermissionManagement.vue'
 import AdminUsers from '../pages/admin/AdminUsers.vue'
 import HeroSlideManagement from '../pages/admin/HeroSlideManagement.vue'
 import PublicProfile from '../pages/PublicProfile.vue'
+import PublicFaq from '../pages/PublicFaq.vue'
+import PublicGallery from '../pages/PublicGallery.vue'
+import GalleryManagement from '../pages/admin/GalleryManagement.vue'
+import SiteContentManagement from '../pages/admin/SiteContentManagement.vue'
+import PermitApplicationManagement from '../pages/admin/PermitApplicationManagement.vue'
+import PermitApplicationForm from '../pages/PermitApplicationForm.vue'
+import PublicServiceGuide from '../pages/PublicServiceGuide.vue'
+import PublicPublication from '../pages/PublicPublication.vue'
 import MyAccountProfile from '../pages/account/MyAccountProfile.vue'
 import { useAuthStore } from '../stores/auth'
 
 const adminModules = [
+  { path: 'm7t4', name: 'admin.site-content', component: SiteContentManagement, meta: { title: 'Tampilan & Profil Instansi', description: 'Kelola tema sistem, visi-misi, dan struktur organisasi.', permission: 'settings.view' } },
+  { path: 'p9s3', name: 'admin.permit-applications', component: PermitApplicationManagement, meta: { title: 'Pengajuan Izin Usaha', description: 'Periksa berkas SHP dan kelola status pengajuan masyarakat.', permission: 'permits.view' } },
+  { path: 'g8p2', name: 'admin.gallery', component: GalleryManagement, meta: { title: 'Galeri Foto & Video', description: 'Kelola kategori, foto, video, dan publikasi dokumentasi.', permission: 'gallery.view' } },
 
   { path: 'l3q7', name: 'admin.layers', component: BackendFeatureManagement, meta: { title: 'Peta & Layer', description: 'Kelola metadata layer, field atribut, statistik, dan konfigurasi gaya visual.', permission: 'gis.layers.view' } },
   { path: 'w6n2', name: 'admin.regions', component: AdminWorkspace, meta: { title: 'Wilayah Administrasi', description: 'Kelola hierarki provinsi, kabupaten, kecamatan, dan kampung/kelurahan.', workspace: 'regions', permission: 'regions.view' } },
@@ -75,7 +86,13 @@ const router = createRouter({
     { path: '/b9d4', name: 'public.berita', component: PublicNews, meta: { layout: 'public' } },
     { path: '/p2w6', name: 'public.pengaduan', component: PublicComplaint, meta: { layout: 'public' } },
     { path: '/d8f1', name: 'public.dokumen', component: PublicDocuments, meta: { layout: 'public' } },
+    { path: '/g5p2', name: 'public.gallery', component: PublicGallery, meta: { layout: 'public' } },
+    { path: '/v2m8', name: 'public.video', component: PublicGallery, meta: { layout: 'public' } },
+    { path: '/p8b3', name: 'public.publications', component: PublicPublication, meta: { layout: 'public' } },
+    { path: '/s4l9', name: 'public.service-guide', component: PublicServiceGuide, meta: { layout: 'public' } },
+    { path: '/i7z2', name: 'public.permit-application', component: PermitApplicationForm, meta: { layout: 'public', requiresAuth: true } },
     { path: '/i4z5', name: 'public.profil', component: PublicProfile, meta: { layout: 'public' } },
+    { path: '/f3q8', name: 'public.faq', component: PublicFaq, meta: { layout: 'public' } },
     // Legacy readable URLs are retained as redirects for old bookmarks and email links.
     { path: '/foundation-preview', redirect: '/q4f8' },
     { path: '/login', redirect: '/q7m2' },
@@ -88,11 +105,17 @@ const router = createRouter({
     { path: '/pengaduan', redirect: '/p2w6' },
     { path: '/dokumen', redirect: '/d8f1' },
     { path: '/profil', redirect: '/i4z5' },
+    { path: '/faq', redirect: '/f3q8' },
+    { path: '/galeri', redirect: '/g5p2' },
+    { path: '/video', redirect: '/v2m8' },
+    { path: '/publikasi', redirect: '/p8b3' },
+    { path: '/panduan-layanan', redirect: '/s4l9' },
+    { path: '/pengajuan-izin-usaha', redirect: '/i7z2' },
     { path: '/dashboard-preview', redirect: '/a7k2/d4k8' },
     { path: '/admin', redirect: '/a7k2/d4k8' },
     ...Object.entries({
       dashboard: 'd4k8', panduan: 'g2m9', 'data-spasial': 'x6b3', 'background-beranda': 'f8r1',
-      berita: 'n5c2', dokumen: 'j7w4', kategori: 'c3z9', pengaduan: 'p6h2', rtrw: 'v9a5', rdtr: 'e2u7',
+      berita: 'n5c2', dokumen: 'j7w4', galeri: 'g8p2', 'tampilan-situs': 'm7t4', 'pengajuan-izin': 'p9s3', kategori: 'c3z9', pengaduan: 'p6h2', rtrw: 'v9a5', rdtr: 'e2u7',
       'data-tematik': 't8m4', layers: 'l3q7', wilayah: 'w6n2', pengguna: 'u9c5', 'hak-akses': 'h4v8',
       laporan: 'r2k6', 'audit-log': 'a5d1', pengaturan: 's7p3'
     }).map(([legacy, opaque]) => ({ path: `/admin/${legacy}`, redirect: `/a7k2/${opaque}` })),
@@ -144,7 +167,7 @@ router.beforeEach(async (to) => {
     return { name: 'auth.login', query: { redirect: to.fullPath } }
   }
   if (to.meta.adminOnly && auth.isAuthenticated && !auth.roleSlugs.some(role => ['super-admin', 'admin', 'operator'].includes(role))) return { name: 'public.home', query: { denied: '1' } }
-  const superAdminAllowedRoutes = ['admin.users', 'admin.permissions', 'admin.audit', 'admin.guide', 'admin.hero-slides']
+  const superAdminAllowedRoutes = ['admin.users', 'admin.permissions', 'admin.audit', 'admin.guide', 'admin.hero-slides', 'admin.gallery', 'admin.site-content', 'admin.permit-applications']
   if (auth.isSuperAdmin && to.matched.some(record => record.meta.adminOnly) && !superAdminAllowedRoutes.includes(to.name)) return { name: 'admin.users' }
   if (to.meta.superAdminOnly && auth.isAuthenticated && !auth.isSuperAdmin) return { name: 'admin.dashboard', query: { denied: 'super-admin' } }
   if (to.meta.guestOnly && auth.isAuthenticated) {

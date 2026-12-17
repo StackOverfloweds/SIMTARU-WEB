@@ -1,11 +1,12 @@
 <script setup>
-import { ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import { useRouter, useRoute, RouterLink } from 'vue-router'
 import { Layers3, Eye, EyeOff, ArrowLeft, ArrowRight, ShieldCheck, LockKeyhole, UserRound, Sparkles } from 'lucide-vue-next'
 import AuthFeedback from '../components/common/AuthFeedback.vue'
 import { useLoadingStore } from '../stores/loading'
 import { useAuthStore } from '../stores/auth'
-import { apiMessage } from '../services/api'
+import { apiMessage, unwrap } from '../services/api'
+import { simtaruApi } from '../services/simtaru'
 
 const router = useRouter()
 const route = useRoute()
@@ -16,6 +17,18 @@ const showPassword = ref(false)
 const loading = ref(false)
 const errors = ref({})
 const feedback = ref({ open: false, type: 'error', title: '', message: '' })
+const logoUrl = ref('')
+
+async function loadBranding() {
+  try {
+    const content = unwrap(await simtaruApi.siteContent.publicIndex()) || {}
+    logoUrl.value = content['branding.logo']?.url || ''
+  } catch {
+    logoUrl.value = ''
+  }
+}
+
+onMounted(loadBranding)
 function validate() {
   const next = {}
   if (!form.value.identity.trim()) next.identity = 'Username wajib diisi.'
@@ -53,7 +66,22 @@ function closeFeedback() {
     <div class="auth-visual__image"></div><div class="auth-visual__shade"></div>
     <RouterLink to="/" class="auth-back"><ArrowLeft :size="17"/> Kembali ke Beranda</RouterLink>
     <div class="auth-visual__content">
-      <div class="auth-brand"><span><Layers3 :size="27"/></span><div><strong>SIMTARU</strong><small>KABUPATEN KUTAI BARAT</small></div></div>
+      <div class="auth-brand">
+        <span class="auth-brand__mark">
+          <img
+            v-if="logoUrl"
+            :src="logoUrl"
+            alt="Logo SIMTARU"
+            class="auth-brand__logo"
+            @error="logoUrl = ''"
+          />
+          <Layers3 v-else :size="27" />
+        </span>
+        <div>
+          <strong>SIMTARU</strong>
+          <small>KABUPATEN KUTAI BARAT</small>
+        </div>
+      </div>
       <div class="auth-visual__message"><span class="auth-eyebrow"><Sparkles :size="14"/> RUANG UNTUK MASA DEPAN</span><h1>Kelola ruang,<br/><em>bangun masa depan.</em></h1><p>Platform informasi tata ruang Kabupaten Kutai Barat yang terintegrasi, transparan, dan mudah diakses.</p></div>
       <div class="auth-visual__foot"><ShieldCheck :size="17"/> Sistem Informasi Tata Ruang · Pemerintah Kabupaten Kutai Barat</div>
     </div>
@@ -80,3 +108,21 @@ function closeFeedback() {
   <AuthFeedback v-model="feedback.open" :type="feedback.type" :title="feedback.title" :message="feedback.message" :action-label="feedback.type === 'success' ? 'Lanjutkan' : 'Coba lagi'" @action="closeFeedback"/>
 </main>
 </template>
+
+<style scoped>
+.auth-brand__mark {
+  display: grid;
+  flex: 0 0 48px;
+  width: 48px;
+  height: 48px;
+  place-items: center;
+  overflow: hidden;
+}
+
+.auth-brand__logo {
+  width: 100%;
+  height: 100%;
+  padding: 4px;
+  object-fit: contain;
+}
+</style>

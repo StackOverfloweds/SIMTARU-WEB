@@ -3,12 +3,13 @@
 @import "./animations.css";
 @import "./utilities.css";
 @import "./public.css";
+@import "./admin.css";
 @import "./complaint.css";
 
 @theme {
-  --color-brand: #17366B;
-  --color-brand-dark: #10264B;
-  --color-gold: #F7C928;
+  --color-brand: var(--color-primary);
+  --color-brand-dark: var(--color-primary-dark);
+  --color-gold: var(--color-accent);
   --color-page: #F4F7FC;
   --color-panel: #FFFFFF;
   --font-sans: "Inter", "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
