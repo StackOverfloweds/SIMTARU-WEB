@@ -632,12 +632,12 @@ onBeforeUnmount(() => {
 .government-campus__canvas{display:block;width:100%;height:100%;outline:none}
 .government-campus__controls{position:absolute;right:16px;top:16px;display:grid;gap:6px}
 .government-campus__controls button{width:36px;height:36px;border:1px solid rgba(255,255,255,.55);border-radius:10px;background:rgba(13,35,53,.76);color:#fff;font-size:21px;line-height:1;cursor:pointer;backdrop-filter:blur(8px)}
-.government-campus__controls button:hover{background:#f7c928;color:#17366b}
+.government-campus__controls button:hover{background:var(--color-accent);color:var(--color-primary)}
 .government-campus__hint{position:absolute;right:15px;bottom:15px;display:flex;align-items:center;gap:7px;padding:9px 11px;border:1px solid rgba(255,255,255,.2);border-radius:999px;background:rgba(10,30,45,.72);color:#fff;font-size:8px;font-weight:800;letter-spacing:.1em;pointer-events:none}
 .government-campus__live{width:7px;height:7px;border-radius:50%;background:#6fce9a;box-shadow:0 0 0 4px rgba(111,206,154,.14)}
-.government-campus__label{position:absolute;left:16px;bottom:15px;display:grid;gap:3px;padding:10px 13px;border-left:3px solid #f7c928;background:rgba(10,30,45,.78);color:#fff;pointer-events:none}
+.government-campus__label{position:absolute;left:16px;bottom:15px;display:grid;gap:3px;padding:10px 13px;border-left:3px solid var(--color-accent);background:rgba(10,30,45,.78);color:#fff;pointer-events:none}
 .government-campus__label strong{font-size:9px;letter-spacing:.12em}.government-campus__label small{font-size:7px;letter-spacing:.13em;color:rgba(255,255,255,.65)}
-.government-campus__loading,.government-campus__error{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:12px;background:#dce5df;color:#17366b;font-size:12px}
+.government-campus__loading,.government-campus__error{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:12px;background:#dce5df;color:var(--color-primary);font-size:12px}
 .government-campus__spinner{width:28px;height:28px;border:3px solid rgba(23,54,107,.18);border-top-color:#b28b0b;border-radius:50%;animation:campus-spin .8s linear infinite}
 @keyframes campus-spin{to{transform:rotate(360deg)}}
 @media(max-width:800px){.government-campus{min-height:370px}}

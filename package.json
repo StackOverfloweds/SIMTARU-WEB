@@ -6,9 +6,11 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "labels:build": "node scripts/fetch-osm-labels.mjs"
   },
   "dependencies": {
+    "@mapbox/vector-tile": "^3.0.0",
     "@tailwindcss/vite": "^4.3.5",
     "@vueuse/core": "^15.1.0",
     "@vueuse/motion": "^3.0.3",
@@ -17,6 +19,7 @@
     "leaflet": "^1.9.4",
     "lucide-vue-next": "^1.0.0",
     "pinia": "^4.1.0",
+    "pbf": "^5.2.1",
     "tailwindcss": "^4.3.5",
     "three": "^0.180.0",
     "vue": "^3.5.46",

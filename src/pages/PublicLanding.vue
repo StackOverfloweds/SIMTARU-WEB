@@ -1,6 +1,6 @@
 <script setup>
 import { onMounted, onUnmounted, ref } from 'vue'
-import { ArrowRight, ArrowUpRight, MapPinned, FileText, Newspaper, MessageSquareText, Building2, Layers3, ShieldCheck, Compass } from 'lucide-vue-next'
+import { ArrowRight, ArrowUpRight, MapPinned, FileText, Newspaper, MessageSquareText, ClipboardCheck, Layers3, ShieldCheck, Compass } from 'lucide-vue-next'
 import GovernmentCampus3D from '@/components/public/GovernmentCampus3D.vue'
 import { simtaruApi } from '@/services/simtaru'
 import { unwrap, API_BASE_URL } from '@/services/api'
@@ -8,7 +8,13 @@ import { unwrap, API_BASE_URL } from '@/services/api'
 const services = [
   { icon: MapPinned, number: '01', title: 'WebGIS Tata Ruang', text: 'Jelajahi informasi tata ruang melalui peta interaktif dan layer tematik.', to: '/webgis' },
   { icon: FileText, number: '02', title: 'Dokumen Tata Ruang', text: 'Akses dokumen dan publikasi resmi terkait perencanaan tata ruang.', to: '/dokumen' },
-  { icon: Building2, number: '03', title: 'Informasi Wilayah', text: 'Kenali profil wilayah dan informasi administrasi Kabupaten Kutai Barat.', to: '/wilayah' },
+  {
+    icon: ClipboardCheck,
+    number: '03',
+    title: 'Layanan Pengajuan Izin Usaha',
+    text: 'Ajukan layanan perizinan usaha dengan melengkapi informasi dan dokumen persyaratan.',
+    to: '/pengajuan-izin-usaha',
+  },
   { icon: MessageSquareText, number: '04', title: 'Layanan Pengaduan', text: 'Sampaikan aspirasi dan laporan terkait informasi tata ruang.', to: '/pengaduan' },
 ]
 

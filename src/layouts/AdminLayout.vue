@@ -5,7 +5,7 @@ import { adminNotificationApi } from '../services/simtaru'
 import { unwrap } from '../services/api'
 import { useRoute, useRouter, RouterLink, RouterView } from 'vue-router'
 import {
-  LayoutDashboard, Map, Database, FileText, Users, Newspaper, ImagePlus,
+  LayoutDashboard, Map, Database, FileText, Users, Newspaper, ImagePlus, Images, Palette, ClipboardCheck,
   ClipboardList, ScrollText, Settings, MapPinned, ShieldCheck, ChevronLeft, ChevronRight, Tags, MessageSquareWarning,
   Menu, X, Bell, LogOut, ChevronDown, PanelLeftClose, PanelLeftOpen, UserRound, Clock3,
 } from 'lucide-vue-next'
@@ -37,6 +37,9 @@ const navGroups = [
   ]},
   { label: 'KONTEN & LAYANAN', items: [
     { label: 'Document', icon: FileText, to: '/admin/dokumen', name: 'admin.documents', permission: 'documents.view' },
+    { label: 'Galeri Foto & Video', icon: Images, to: '/admin/galeri', name: 'admin.gallery', permission: 'gallery.view' },
+    { label: 'Pengajuan Izin Usaha', icon: ClipboardCheck, to: '/admin/pengajuan-izin', name: 'admin.permit-applications', permission: 'permits.view' },
+    { label: 'Tampilan & Profil Instansi', icon: Palette, to: '/admin/tampilan-situs', name: 'admin.site-content', permission: 'settings.view' },
     { label: 'Pengguna', icon: Users, to: '/admin/pengguna', name: 'admin.users', permission: 'users.view', superAdminOnly: true },
     { label: 'Role & Hak Akses', icon: ShieldCheck, to: '/admin/hak-akses', name: 'admin.permissions', permissionAll: ['roles.view', 'permissions.view'], superAdminOnly: true },
     { label: 'News', icon: Newspaper, to: '/admin/berita', name: 'admin.news', permission: 'news.view' },
@@ -53,7 +56,7 @@ const pageTitle = computed(() => route.meta.title || 'Dashboard')
 const pageDescription = computed(() => route.meta.description || 'Ringkasan dan pemantauan sistem informasi tata ruang.')
 const canSeeNavItem = (item) => {
   // Super Admin dibatasi hanya ke Pengguna, Role & Hak Akses, dan Audit Log.
-  if (auth.isSuperAdmin) return item.superAdminOnly === true || item.name === 'admin.hero-slides'
+  if (auth.isSuperAdmin) return item.superAdminOnly === true || ['admin.hero-slides','admin.gallery','admin.site-content','admin.permit-applications'].includes(item.name)
   // Menu yang belum tersedia atau tidak diizinkan tidak ditampilkan sama sekali.
   if (item.unavailable || item.superAdminOnly) return false
   if (item.permissionAll) return auth.canAll(item.permissionAll)

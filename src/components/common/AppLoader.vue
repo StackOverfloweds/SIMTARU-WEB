@@ -10,7 +10,7 @@ defineProps({ fullscreen: Boolean, label: { type: String, default: 'Memuat data.
 </template>
 <style scoped>
 .app-loader { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:14px; padding:32px 20px; color:var(--color-text-secondary); }
-.app-loader--fullscreen { position:fixed; z-index:2000; inset:0; background:radial-gradient(circle at 50% 35%,#244B88 0%,#17366B 42%,#10264B 100%); color:rgba(255,255,255,.78); }
+.app-loader--fullscreen { position:fixed; z-index:2000; inset:0; background:radial-gradient(circle at 50% 35%,#244B88 0%,var(--color-primary) 42%,var(--color-primary-dark) 100%); color:rgba(255,255,255,.78); }
 .loader-brand { display:flex; align-items:center; gap:11px; color:#fff; }
 .loader-symbol { display:flex; align-items:center; gap:3px; height:28px; }
 .loader-symbol i { display:block; width:5px; height:22px; border-radius:5px; background:var(--color-accent); animation:loader-pulse 850ms ease-in-out infinite; }
