@@ -6,6 +6,7 @@ import { Layers3, MapPinned, RotateCcw, Maximize2, RefreshCw, LoaderCircle, Info
 import { simtaruApi } from '../services/simtaru'
 import { unwrap, apiMessage } from '../services/api'
 import { validFeature, featuresBounds, darkenColor } from '../utils/webgisGeometry'
+import '../utils/leafletCanvasGuard'
 import { createIncrementalBuilder, runWithLimit } from '../utils/webgisBuilder'
 import { BASEMAPS, DEFAULT_BASEMAP, PANES, basemapHasSeparateLabels, createMapPanes, mountBasemap, unmountBasemap, unmountLabels, setLabelsVisible } from '../utils/webgisBasemaps'
 
@@ -16,6 +17,7 @@ const map = shallowRef(null)
 const basemapMode = ref(DEFAULT_BASEMAP)
 const labelsVisible = ref(true)
 const basemapOptions = Object.values(BASEMAPS).map(({ id, label, title }) => ({ id, label, title }))
+const labelStatus = ref('idle') // status lapisan nama permukiman/jalan: idle | loading | ready | error
 const hasSeparateLabels = computed(() => basemapHasSeparateLabels(basemapMode.value))
 const datasets = ref([])
 const planItems = ref([])
@@ -411,11 +413,23 @@ function setBasemapMode(mode) {
   const previous = mountedBasemap
   flushRetiredBase()
   mountedBasemap = mountBasemap(map.value, mode)
+  watchLabelStatus(mountedBasemap)
   if (previous) {
     unmountLabels(map.value, previous)
     retireBase(previous.base, mountedBasemap.base)
   }
   applyBasemapSideEffects() // layer tematik tidak dilepas saat basemap diganti
+}
+
+// Status pemuatan nama permukiman/jalan ditampilkan di peta agar kegagalan tidak diam-diam.
+function watchLabelStatus(mounted) {
+  const layer = mounted?.osmLabels
+  labelStatus.value = layer ? layer.getStatus() : 'idle'
+  layer?.on('status', event => { labelStatus.value = event.status })
+}
+
+function retryLabels() {
+  mountedBasemap?.osmLabels?.retry()
 }
 
 function toggleMapLabels() {
@@ -426,6 +440,7 @@ function toggleMapLabels() {
 function enableBaseMap() {
   if (!map.value || !selectedPlanType.value || mountedBasemap) return
   mountedBasemap = mountBasemap(map.value, basemapMode.value)
+  watchLabelStatus(mountedBasemap)
   applyBasemapSideEffects()
 }
 
@@ -433,6 +448,7 @@ function disableBaseMap() {
   flushRetiredBase()
   if (map.value && mountedBasemap) unmountBasemap(map.value, mountedBasemap)
   mountedBasemap = null
+  labelStatus.value = 'idle'
 }
 
 // ---------------------------------------------------------------------------
@@ -772,6 +788,10 @@ onBeforeUnmount(() => {
             <button v-for="option in basemapOptions" :key="option.id" type="button" :class="{ active: basemapMode === option.id }" :title="option.title" @click="setBasemapMode(option.id)">{{ option.label }}</button>
             <button type="button" class="is-toggle" :class="{ active: labelsVisible && hasSeparateLabels }" :disabled="!hasSeparateLabels" :aria-pressed="String(labelsVisible && hasSeparateLabels)" :title="hasSeparateLabels ? 'Tampilkan atau sembunyikan label jalan, sungai, dan permukiman' : 'Label OpenStreetMap menyatu dengan peta dasar'" @click="toggleMapLabels">Label</button>
           </div>
+          <div v-if="selectedPlanType && hasSeparateLabels && labelsVisible && (labelStatus === 'loading' || labelStatus === 'error')" class="simtaru-label-status" :class="`is-${labelStatus}`" role="status">
+            <span v-if="labelStatus === 'loading'">Memuat nama permukiman dan jalan…</span>
+            <template v-else><span>Nama permukiman dan jalan belum dapat dimuat.</span><button type="button" @click="retryLabels">Coba lagi</button></template>
+          </div>
           <div v-if="activeLegendEntries.length && selectedPlanType" class="simtaru-map-legend">
             <strong>Legenda layer aktif</strong>
             <div v-for="entry in activeLegendEntries.slice(0, 8)" :key="entry.key" class="simtaru-legend-item">
@@ -861,6 +881,9 @@ onBeforeUnmount(() => {
 .simtaru-leaflet-map :deep(.leaflet-control-attribution){font-size:9px;line-height:1.35;background:rgba(255,255,255,.9);padding:3px 6px}
 .simtaru-leaflet-map :deep(.leaflet-control-zoom){border:1px solid #dbe4ed!important;border-radius:8px;overflow:hidden;box-shadow:0 4px 14px rgba(20,43,73,.12)}
 .simtaru-leaflet-map :deep(.leaflet-control-zoom a){color:#294e75}
+.simtaru-label-status{position:absolute;z-index:20;top:62px;left:314px;display:flex;align-items:center;gap:10px;padding:7px 12px;border:1px solid rgba(209,219,230,.9);border-radius:9px;background:rgba(255,255,255,.97);box-shadow:0 4px 14px rgba(20,43,73,.12);color:#46678f;font-size:11px;font-weight:700}
+.simtaru-label-status.is-error{border-color:#f0c9c4;color:#a23b32}
+.simtaru-label-status button{border:0;border-radius:6px;padding:4px 9px;background:#173f70;color:#fff;font-size:10px;font-weight:800;cursor:pointer}
 /* Label OSM (nama permukiman, jalan, sungai) di pane label; tidak menangkap klik. */
 .simtaru-leaflet-map :deep(.simtaru-osm-label){pointer-events:none;background:none;border:0}
 .simtaru-leaflet-map :deep(.simtaru-osm-label span){position:absolute;left:0;top:0;transform:translate(-50%,-50%);white-space:nowrap;line-height:1;font-family:inherit;font-weight:700;letter-spacing:.01em}
@@ -872,11 +895,12 @@ onBeforeUnmount(() => {
 .simtaru-leaflet-map :deep(.simtaru-osm-label.is-dark.is-water span){color:#a8d8ff;font-style:italic;font-weight:600}
 /* Tanpa CSS filter pada tile: filter per tile memaksa komposit GPU dan memperlambat drag/zoom. */
 .simtaru-leaflet-map :deep(.leaflet-pane.leaflet-simtaruLabels-pane){pointer-events:none}
-.simtaru-basemap-switch{position:absolute;z-index:20;top:14px;left:14px;display:flex;gap:3px;padding:4px;border:1px solid rgba(209,219,230,.9);border-radius:10px;background:rgba(255,255,255,.96);box-shadow:0 5px 18px rgba(20,43,73,.13)}
+/* Panel layer menempati 14px + 286px dari kiri; kontrol peta digeser agar tidak tertutup. */
+.simtaru-basemap-switch{position:absolute;z-index:20;top:14px;left:314px;display:flex;gap:3px;padding:4px;border:1px solid rgba(209,219,230,.9);border-radius:10px;background:rgba(255,255,255,.96);box-shadow:0 5px 18px rgba(20,43,73,.13)}
 .simtaru-basemap-switch button{border:0;border-radius:7px;padding:7px 11px;background:transparent;color:#60738a;font-size:10px;font-weight:800;cursor:pointer;white-space:nowrap}
 .simtaru-basemap-switch button.active{background:#173f70;color:#fff;box-shadow:0 2px 6px rgba(23,63,112,.2)}
 .simtaru-basemap-switch button.is-toggle{border-left:1px solid #e3eaf1;margin-left:2px;padding-left:10px}.simtaru-basemap-switch button.is-toggle.active{background:#eaf3ff;color:#1d568d;box-shadow:none}.simtaru-basemap-switch button:disabled{opacity:.45;cursor:not-allowed}
-.simtaru-map-legend{position:absolute;z-index:20;left:14px;bottom:14px;display:grid;gap:6px;min-width:150px;max-width:220px;max-height:220px;overflow:auto;padding:11px 12px;border:1px solid rgba(211,220,230,.9);border-radius:10px;background:rgba(255,255,255,.96);box-shadow:0 5px 18px rgba(20,43,73,.13)}
+.simtaru-map-legend{position:absolute;z-index:20;left:314px;bottom:14px;display:grid;gap:6px;min-width:150px;max-width:220px;max-height:220px;overflow:auto;padding:11px 12px;border:1px solid rgba(211,220,230,.9);border-radius:10px;background:rgba(255,255,255,.96);box-shadow:0 5px 18px rgba(20,43,73,.13)}
 .simtaru-map-legend>strong{font-size:10px;color:#243e5e}
 .simtaru-legend-item{display:flex;align-items:center;gap:7px;min-width:0}
 .simtaru-legend-item>span{width:12px;height:12px;flex:none;border:1px solid rgba(40,55,70,.35);border-radius:3px}
@@ -912,6 +936,7 @@ onBeforeUnmount(() => {
 .webgis-plan-item.active strong{color:#234c78}
 .webgis-panel-heading--layers{margin-top:10px;padding-top:12px;border-top:1px solid #e9eef4}
 @media(max-width:700px){.webgis-top-search{width:130px}.webgis-measure-status{right:55px;max-width:220px}.simtaru-map-legend{left:8px;bottom:8px;max-width:160px;max-height:150px;padding:8px}.simtaru-basemap-switch{top:8px;left:8px}.simtaru-basemap-switch button{padding:6px 8px;font-size:9px}}
+@media(max-width:640px){.simtaru-map-legend{bottom:270px}.simtaru-label-status{left:8px;top:54px}}
 
 .webgis-map-body{position:relative}
 .webgis-layer-search{display:flex;align-items:center;gap:8px;margin:10px 0 8px;padding:0 10px;height:36px;border:1px solid #e2e8f0;border-radius:9px;background:#fff;color:#8492a5}.webgis-layer-search:focus-within{border-color:#b89a42;box-shadow:0 0 0 3px rgba(184,154,66,.1)}.webgis-layer-search input{width:100%;min-width:0;border:0;outline:0;background:transparent;color:#334155;font:inherit;font-size:11px}.webgis-layer-search button{display:grid;place-items:center;border:0;background:transparent;color:#8492a5;cursor:pointer}.webgis-select-all{display:flex;align-items:center;gap:9px;margin:0 0 10px;padding:10px;border:1px solid #e4eaf1;border-radius:9px;background:#f8fafc;cursor:pointer}.webgis-select-all.active{border-color:#b9c9dc;background:#f1f6fc}.webgis-select-all input{accent-color:#315f91}.webgis-select-all span{display:grid;gap:2px}.webgis-select-all strong{font-size:11px;color:#334b68}.webgis-select-all small{font-size:9px;color:#8996a6}

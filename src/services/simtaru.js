@@ -19,6 +19,10 @@ export const simtaruApi = {
     list: (params = {}) => api.get('/permit-applications', { params }),
     updateStatus: (id, payload) => api.put(`/permit-applications/${id}/status`, payload),
     download: (id) => api.get(`/permit-applications/${id}/download`, { responseType: 'blob' }),
+    downloadAttachment: (id, type, index = 0) => api.get(
+      `/permit-applications/${id}/attachments/${type}/${index}`,
+      { responseType: 'blob' },
+    ),
   },
   heroSlides: {
     publicList: () => api.get('/public/hero-slides'),

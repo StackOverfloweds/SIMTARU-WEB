@@ -3,6 +3,8 @@ import { computed, onMounted, ref } from 'vue'
 import {
   Check,
   Eye,
+  Instagram,
+  Music2,
   Image as ImageIcon,
   MapPinned,
   Palette,
@@ -28,6 +30,7 @@ const mission = ref([''])
 const organization = ref([])
 const boundaryLayerId = ref('')
 const boundaryLayers = ref([])
+const socialContact = ref({ instagram: '', tiktok: '' })
 
 const themes = [
   {
@@ -184,6 +187,10 @@ async function load() {
     )
 
     logoUrl.value = getSetting(rows, 'branding.logo')?.url || ''
+    socialContact.value = {
+      instagram: getSetting(rows, 'contact.social')?.instagram || '',
+      tiktok: getSetting(rows, 'contact.social')?.tiktok || '',
+    }
 
     const visionMission = getSetting(rows, 'profile.vision_mission') || {}
     vision.value = visionMission.vision || ''
@@ -313,6 +320,17 @@ async function saveBoundaryLayer() {
   )
 }
 
+async function saveSocialContact() {
+  await save(
+    'contact.social',
+    {
+      instagram: socialContact.value.instagram.trim(),
+      tiktok: socialContact.value.tiktok.trim(),
+    },
+    'Tautan Instagram dan TikTok berhasil disimpan.',
+  )
+}
+
 async function saveOrganization() {
   const ids = new Set(organization.value.map((member) => member.id))
   const hasInvalidParent = organization.value.some((member) => (
@@ -401,6 +419,48 @@ onMounted(load)
       <Check :size="15" />
       {{ success }}
     </p>
+
+    <article class="site-panel">
+      <div class="panel-title">
+        <Users />
+        <div>
+          <h2>Kontak & Media Sosial</h2>
+          <p>Atur tautan resmi Instagram dan TikTok yang akan ditampilkan pada bagian Kontak di footer halaman publik.</p>
+        </div>
+      </div>
+
+      <label class="social-field">
+        <span><Instagram :size="16" /> Instagram</span>
+        <input
+          v-model.trim="socialContact.instagram"
+          type="url"
+          maxlength="500"
+          placeholder="https://www.instagram.com/akun-resmi"
+        />
+      </label>
+
+      <label class="social-field">
+        <span><Music2 :size="16" /> TikTok</span>
+        <input
+          v-model.trim="socialContact.tiktok"
+          type="url"
+          maxlength="500"
+          placeholder="https://www.tiktok.com/@akun-resmi"
+        />
+      </label>
+
+      <p class="social-hint">Kosongkan jika akun belum tersedia. Gunakan tautan akun resmi instansi.</p>
+
+      <button
+        type="button"
+        class="primary"
+        :disabled="saving"
+        @click="saveSocialContact"
+      >
+        <Save :size="16" />
+        Simpan Kontak & Media Sosial
+      </button>
+    </article>
 
     <article class="site-panel branding-panel">
       <div class="panel-title">
@@ -913,6 +973,38 @@ onMounted(load)
   place-items: center;
   font-size: 9px;
   font-weight: 800;
+}
+
+.social-field {
+  display: grid;
+  gap: 7px;
+  margin: 12px 0;
+  color: #52657e;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.social-field span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.social-field input {
+  width: 100%;
+  border: 1px solid #dce4ed;
+  border-radius: 8px;
+  padding: 10px;
+  background: #fff;
+  color: #2d415d;
+  font: inherit;
+  font-weight: 400;
+}
+
+.social-hint {
+  margin: 8px 0;
+  color: #8492a5;
+  font-size: 10px;
 }
 
 .site-panel > label,

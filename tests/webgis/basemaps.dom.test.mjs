@@ -16,7 +16,8 @@ Object.defineProperty(dom.window.HTMLElement.prototype, 'clientWidth', { get: ()
 Object.defineProperty(dom.window.HTMLElement.prototype, 'clientHeight', { get: () => 600 })
 dom.window.SVGElement.prototype.createSVGRect = () => ({})
 
-globalThis.fetch = async () => ({ ok: true, json: async () => ({ elements: [] }) })
+console.warn = () => {} // peringatan fallback label tidak relevan di uji ini
+globalThis.fetch = async url => (String(url).includes('openfreemap') ? { ok: false, status: 503 } : { ok: true, json: async () => ({ elements: [] }) })
 const { default: L } = await import('leaflet')
 const { PANES, BASEMAPS, DEFAULT_BASEMAP, createMapPanes, mountBasemap, unmountBasemap, setLabelsVisible, basemapHasSeparateLabels } =
   await import('../../src/utils/webgisBasemaps.js')

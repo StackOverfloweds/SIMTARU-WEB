@@ -1,9 +1,9 @@
 // Menguji lapisan label OSM (nama permukiman/jalan/sungai) dengan fetch yang di-mock. Tanpa jaringan.
-import test from 'node:test'
+import test, { beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { JSDOM } from 'jsdom'
 
-const dom = new JSDOM('<!doctype html><body></body>', { pretendToBeVisual: true })
+const dom = new JSDOM('<!doctype html><body></body>', { pretendToBeVisual: true, url: 'http://localhost/' })
 globalThis.window = dom.window
 globalThis.document = dom.window.document
 Object.defineProperty(globalThis, 'navigator', { value: dom.window.navigator, configurable: true })
@@ -11,12 +11,15 @@ for (const k of ['HTMLElement', 'Element', 'Node']) globalThis[k] = dom.window[k
 Object.defineProperty(dom.window.HTMLElement.prototype, 'clientWidth', { get: () => 800 })
 Object.defineProperty(dom.window.HTMLElement.prototype, 'clientHeight', { get: () => 600 })
 globalThis.fetch = async () => { throw new Error('jaringan tidak tersedia di uji') }
+globalThis.localStorage = dom.window.localStorage
 
 const { default: L } = await import('leaflet')
 const labels = await import('../../src/utils/webgisOsmLabels.js')
 const { createMapPanes, PANES } = await import('../../src/utils/webgisBasemaps.js')
-const { classifyTags, buildQuery, cellsForBounds, fetchPlan, normalizeElements, selectLabels, escapeHtml, createOsmLabelLayer } = labels
+const { classifyTags, buildQuery, cellsForBounds, fetchPlan, normalizeElements, selectLabels, escapeHtml, createOsmLabelLayer, toCompact, fromCompact } = labels
+const FAST = { debounceMs: 0, minGapMs: 0, staticUrl: null, vectorTiles: false } // jalur Overpass; tile vektor diuji terpisah
 
+beforeEach(() => dom.window.localStorage.clear())
 const CENTER = [-0.2, 115.7]
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 async function until(cond, ms = 1500) { const t = Date.now(); while (Date.now() - t < ms) { if (cond()) return true; await sleep(10) } return cond() }
@@ -54,6 +57,7 @@ test('cellsForBounds menutup seluruh area dan membatasi jumlah sel', () => {
   assert.ok(cells.length >= 1)
   assert.ok(cells.some(c => c.j * 0.05 <= -0.2 && (c.j + 1) * 0.05 >= -0.2))
   assert.equal(cellsForBounds({ south: -3, west: 113, north: 1, east: 118 }, 0.05, 30).length, 30)
+  assert.deepEqual(fetchPlan(12).map(p => p.cell), [0.5, 0.5], 'sel besar: sedikit permintaan')
 })
 
 test('buildQuery: urutan bbox s,w,n,e dan kelas yang benar', () => {
@@ -102,7 +106,7 @@ test('layer di peta: label tampil di pane label, non-interaktif, di-cache, dan t
     way(2, -0.203, 115.7, { name: 'Jl. Merdeka', highway: 'residential' }),
     el('node', 3, -0.197, 115.7, { name: '<img src=x onerror="window.pwned=1">', place: 'hamlet' }),
   ]
-  const layer = createOsmLabelLayer({ pane: PANES.labels, theme: 'light', debounceMs: 0, fetchImpl: async (...a) => { calls += 1; return okResponse(data)(...a) } })
+  const layer = createOsmLabelLayer({ ...FAST, pane: PANES.labels, theme: 'light', fetchImpl: async (...a) => { calls += 1; return okResponse(data)(...a) } })
   layer.addTo(map)
   assert.ok(await until(() => map.getPane(PANES.labels).querySelectorAll('.simtaru-osm-label').length >= 3))
   const texts = [...map.getPane(PANES.labels).querySelectorAll('.simtaru-osm-label')].map(n => n.textContent)
@@ -128,7 +132,7 @@ test('label muncul sesuai zoom: jalan lingkungan baru tampil di zoom detail', as
     el('node', 1, -0.2, 115.7, { name: 'Desa Sendawar', place: 'village' }),
     way(2, -0.003 - 0.2, 115.7, { name: 'Jl. Gang Mawar', highway: 'residential' }),
   ]
-  const layer = createOsmLabelLayer({ pane: PANES.labels, debounceMs: 0, fetchImpl: okResponse(data) }).addTo(map)
+  const layer = createOsmLabelLayer({ ...FAST, pane: PANES.labels, fetchImpl: okResponse(data) }).addTo(map)
   const names = () => [...map.getPane(PANES.labels).querySelectorAll('.simtaru-osm-label')].map(n => n.textContent)
   assert.ok(await until(() => names().includes('Desa Sendawar')))
   assert.ok(!names().includes('Jl. Gang Mawar'))
@@ -141,14 +145,15 @@ test('failover ke endpoint cadangan; semua gagal -> event "unavailable" sekali',
   const map = newMap(15)
   const used = []
   const flaky = async url => { used.push(url); if (url === 'https://a') throw new Error('down'); return okResponse([el('node', 1, -0.2, 115.7, { name: 'Desa B', place: 'village' })])() }
-  const ok = createOsmLabelLayer({ pane: PANES.labels, debounceMs: 0, endpoints: ['https://a', 'https://b'], fetchImpl: flaky }).addTo(map)
+  const ok = createOsmLabelLayer({ ...FAST, pane: PANES.labels, endpoints: ['https://a', 'https://b'], fetchImpl: flaky }).addTo(map)
   assert.ok(await until(() => map.getPane(PANES.labels).textContent.includes('Desa B')))
   assert.ok(used.includes('https://a') && used.includes('https://b'))
   map.removeLayer(ok)
 
+  dom.window.localStorage.clear() // separuh pertama sudah menyimpan sel ke cache
   const map2 = newMap(15)
   let unavailable = 0
-  const bad = createOsmLabelLayer({ pane: PANES.labels, debounceMs: 0, failureLimit: 2, endpoints: ['https://a'], fetchImpl: async () => { throw new Error('down') } })
+  const bad = createOsmLabelLayer({ ...FAST, pane: PANES.labels, failureLimit: 2, endpoints: ['https://a'], fetchImpl: async () => { throw new Error('down') } })
   bad.on('unavailable', () => { unavailable += 1 })
   const warn = console.warn; console.warn = () => {}
   bad.addTo(map2)
@@ -157,4 +162,81 @@ test('failover ke endpoint cadangan; semua gagal -> event "unavailable" sekali',
   console.warn = warn
   assert.equal(unavailable, 1)
   map2.removeLayer(bad)
+})
+
+test('format ringkas: bolak-balik tanpa kehilangan data; baris rusak ditolak', () => {
+  const [entry] = normalizeElements([el('node', 1, -0.2, 115.7, { name: 'Desa A', place: 'village' })])
+  const back = fromCompact(toCompact(entry))
+  assert.equal(back.name, 'Desa A'); assert.equal(back.kind, 'place'); assert.equal(back.min, 11)
+  assert.equal(fromCompact(['x']), null)
+  assert.equal(fromCompact([0, 0, 'N', 'z', 'village']), null)
+})
+
+test('file statis: label langsung tampil dan Overpass tidak dipanggil di area yang tercakup', async () => {
+  const map = newMap(15)
+  let overpass = 0
+  const staticData = { version: 1, bbox: [-1.7, 113.6, 0.8, 116.8], items: [
+    toCompact(normalizeElements([el('node', 1, -0.2, 115.7, { name: 'Kampung Statis', place: 'village' })])[0]),
+    toCompact(normalizeElements([way(2, -0.203, 115.7, { name: 'Jl. Statis', highway: 'residential' })])[0]),
+  ] }
+  const layer = createOsmLabelLayer({ ...FAST, staticUrl: '/data/x.json', pane: PANES.labels, fetchImpl: async url => {
+    if (url === '/data/x.json') return { ok: true, json: async () => staticData }
+    overpass += 1; return okResponse([])()
+  } }).addTo(map)
+  assert.ok(await until(() => map.getPane(PANES.labels).textContent.includes('Kampung Statis')))
+  assert.ok(map.getPane(PANES.labels).textContent.includes('Jl. Statis'))
+  await sleep(80)
+  assert.equal(overpass, 0)
+  map.removeLayer(layer)
+})
+
+test('file statis tidak ada / berupa HTML (fallback SPA): diabaikan, Overpass dipakai', async () => {
+  const map = newMap(15)
+  const layer = createOsmLabelLayer({ ...FAST, staticUrl: '/data/x.json', pane: PANES.labels, fetchImpl: async url => (
+    url === '/data/x.json' ? { ok: true, json: async () => { throw new SyntaxError('Unexpected token <') } }
+      : okResponse([el('node', 1, -0.2, 115.7, { name: 'Desa Overpass', place: 'village' })])()) }).addTo(map)
+  assert.ok(await until(() => map.getPane(PANES.labels).textContent.includes('Desa Overpass')))
+  map.removeLayer(layer)
+})
+
+test('cache browser: instance baru memakai cache tanpa memanggil Overpass', async () => {
+  dom.window.localStorage.clear()
+  const data = [el('node', 1, -0.2, 115.7, { name: 'Desa Cache', place: 'village' })]
+  const first = newMap(15)
+  const a = createOsmLabelLayer({ ...FAST, pane: PANES.labels, fetchImpl: okResponse(data) }).addTo(first)
+  assert.ok(await until(() => first.getPane(PANES.labels).textContent.includes('Desa Cache')))
+  first.removeLayer(a)
+  assert.ok(Object.keys(dom.window.localStorage).some(k => k.startsWith('simtaru:osmlabels:v2:')))
+
+  let calls = 0
+  const second = newMap(15)
+  const b = createOsmLabelLayer({ ...FAST, pane: PANES.labels, fetchImpl: async () => { calls += 1; throw new Error('tidak boleh') } }).addTo(second)
+  assert.ok(await until(() => second.getPane(PANES.labels).textContent.includes('Desa Cache')))
+  assert.equal(calls, 0)
+  second.removeLayer(b)
+})
+
+test('status: loading -> ready; gagal -> error; retry() memulihkan', async () => {
+  dom.window.localStorage.clear()
+  const map = newMap(15)
+  let healthy = false
+  const statuses = []
+  const layer = createOsmLabelLayer({ ...FAST, pane: PANES.labels, failureLimit: 99, endpoints: ['https://a'], fetchImpl: async () => {
+    if (!healthy) throw new Error('down')
+    return okResponse([el('node', 1, -0.2, 115.7, { name: 'Desa Pulih', place: 'village' })])()
+  } })
+  layer.on('status', e => statuses.push(e.status))
+  layer.addTo(map)
+  assert.ok(await until(() => layer.getStatus() === 'error'), `status akhir: ${layer.getStatus()}`)
+  assert.ok(statuses.includes('loading'))
+  healthy = true
+  layer.retry()
+  assert.ok(await until(() => layer.getStatus() === 'ready'))
+  assert.ok(await until(() => map.getPane(PANES.labels).textContent.includes('Desa Pulih')))
+  map.removeLayer(layer)
+})
+
+
+test('URL label statis default nonaktif; tidak meminta file yang belum tersedia', async () => {
+  assert.equal(labels.DEFAULT_STATIC_LABELS_URL, null)
 })

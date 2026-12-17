@@ -1,158 +1,107 @@
 import L from 'leaflet'
+import {
+  buildQuery, cellsForBounds, escapeHtml, fetchPlan, fromCompact, normalizeElements, selectLabels, toCompact,
+} from './webgisOsmData.js'
+import { decodeLabelTile, tilesForBounds } from './webgisVectorTiles.js'
 
-// Lapisan label berbasis data OpenStreetMap (Overpass API, tanpa API key).
-// Menampilkan nama permukiman (desa/dusun/kelurahan), jalan, dan sungai/danau di atas layer tematik.
-// Label berupa elemen DOM non-interaktif di pane label (pointer-events: none).
+export * from './webgisOsmData.js'
+
+// Lapisan label nama permukiman, jalan, dan sungai di atas layer tematik (pane label, tanpa pointer).
+//
+// Sumber data, berurutan:
+//   1. File statis opsional melalui VITE_STATIC_OSM_LABELS_URL bila sudah dibuat dan dipasang.
+//      Tanpa konfigurasi ini, file statis dilewati sehingga tidak ada request 404.
+//   2. Tile vektor OpenFreeMap (data OSM, skema OpenMapTiles, tanpa API key, lewat CDN): sumber utama saat berjalan.
+//   3. Overpass API: cadangan terakhir bila tile vektor tidak terjangkau (server publiknya sering 502/timeout).
 
 const DEFAULT_ENDPOINTS = [
   import.meta.env?.VITE_OVERPASS_URL,
   'https://overpass-api.de/api/interpreter',
-  'https://overpass.kumi.systems/api/interpreter',
+  'https://overpass.private.coffee/api/interpreter',
+  'https://overpass.osm.jp/api/interpreter',
 ].filter(Boolean)
+const DEFAULT_TILEJSON = import.meta.env?.VITE_VECTOR_TILEJSON || 'https://tiles.openfreemap.org/planet'
 
-// rank kecil = prioritas tinggi saat label bertabrakan
-const PLACE = {
-  city: { rank: 1, min: 8, size: 15 }, town: { rank: 2, min: 9, size: 14 },
-  village: { rank: 3, min: 11, size: 13 }, suburb: { rank: 3, min: 12, size: 12.5 },
-  hamlet: { rank: 4, min: 12, size: 12 }, quarter: { rank: 4, min: 13, size: 11.5 },
-  neighbourhood: { rank: 4, min: 13, size: 11.5 }, locality: { rank: 5, min: 14, size: 11 },
-  isolated_dwelling: { rank: 5, min: 15, size: 10.5 },
-}
-const ROAD = {
-  motorway: { rank: 6, min: 12, size: 11.5 }, trunk: { rank: 6, min: 12, size: 11.5 },
-  primary: { rank: 6, min: 13, size: 11.5 }, secondary: { rank: 7, min: 13, size: 11 },
-  tertiary: { rank: 7, min: 14, size: 11 }, unclassified: { rank: 8, min: 15, size: 10.5 },
-  residential: { rank: 8, min: 15, size: 10.5 }, living_street: { rank: 8, min: 15, size: 10.5 },
-  road: { rank: 9, min: 16, size: 10 }, service: { rank: 9, min: 16, size: 10 }, track: { rank: 9, min: 16, size: 10 },
-}
-const MAJOR_ROADS = ['motorway', 'trunk', 'primary', 'secondary', 'tertiary']
-const WATER = {
-  river: { rank: 7, min: 11, size: 11.5 }, canal: { rank: 8, min: 14, size: 10.5 },
-  stream: { rank: 9, min: 14, size: 10.5 }, lake: { rank: 7, min: 12, size: 11.5 },
+// File statis bersifat opsional. Aktifkan hanya jika file JSON benar-benar sudah
+// dibuat dan tersedia melalui public/data atau URL same-origin yang dikonfigurasi.
+export const DEFAULT_STATIC_LABELS_URL = import.meta.env?.VITE_STATIC_OSM_LABELS_URL || null
+const CACHE_PREFIX = 'simtaru:osmlabels:v2:'
+const CACHE_TTL_MS = 7 * 24 * 3600 * 1000
+
+function readCache(id) {
+  try {
+    const raw = globalThis.localStorage?.getItem(CACHE_PREFIX + id)
+    if (!raw) return null
+    const { t, rows } = JSON.parse(raw)
+    if (!Array.isArray(rows) || Date.now() - t > CACHE_TTL_MS) return null
+    return rows
+  } catch { return null }
 }
 
-export function escapeHtml(text) {
-  return String(text).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]))
-}
-
-/** Klasifikasi elemen Overpass -> { kind, cls, rank, min, size } atau null bila bukan label yang diinginkan. */
-export function classifyTags(tags = {}) {
-  if (!tags.name) return null
-  if (tags.place && PLACE[tags.place]) return { kind: 'place', cls: tags.place, ...PLACE[tags.place] }
-  if (tags.highway && ROAD[tags.highway]) return { kind: 'road', cls: tags.highway, ...ROAD[tags.highway] }
-  if (tags.waterway && WATER[tags.waterway]) return { kind: 'water', cls: tags.waterway, ...WATER[tags.waterway] }
-  if (tags.natural === 'water') return { kind: 'water', cls: 'lake', ...WATER.lake }
-  if (tags.landuse === 'residential') return { kind: 'place', cls: 'residential-area', rank: 5, min: 14, size: 10.5 }
-  return null
-}
-
-// Jenis permintaan per zoom. Ukuran sel menjaga jumlah request tetap kecil dan dapat di-cache.
-export function fetchPlan(zoom) {
-  const plan = []
-  if (zoom >= 11) plan.push({ kind: 'places', cell: 0.2 })
-  if (zoom >= 12) plan.push({ kind: 'water', cell: 0.2 })
-  if (zoom >= 13 && zoom < 15) plan.push({ kind: 'roadsMajor', cell: 0.05 })
-  if (zoom >= 15) plan.push({ kind: 'roadsAll', cell: 0.05 })
-  return plan
-}
-
-export function cellsForBounds({ south, west, north, east }, size, maxCells = 30) {
-  const cells = []
-  const i0 = Math.floor(west / size); const i1 = Math.floor(east / size)
-  const j0 = Math.floor(south / size); const j1 = Math.floor(north / size)
-  for (let i = i0; i <= i1; i += 1) for (let j = j0; j <= j1; j += 1) cells.push({ i, j, size })
-  if (cells.length <= maxCells) return cells
-  const ci = (i0 + i1) / 2; const cj = (j0 + j1) / 2
-  return cells.sort((a, b) => (Math.hypot(a.i - ci, a.j - cj) - Math.hypot(b.i - ci, b.j - cj))).slice(0, maxCells)
-}
-
-const cellBox = ({ i, j, size }) => [j * size, i * size, (j + 1) * size, (i + 1) * size] // s, w, n, e
-const fmt = n => Number(n.toFixed(5))
-
-export function buildQuery(kind, cell) {
-  const [s, w, n, e] = cellBox(cell).map(fmt)
-  const box = `(${s},${w},${n},${e})`
-  const head = '[out:json][timeout:25];('
-  let body = ''
-  if (kind === 'places') {
-    body = `nwr["place"~"^(${Object.keys(PLACE).join('|')})$"]["name"]${box};nwr["landuse"="residential"]["name"]${box};`
-    return `${head}${body});out tags center qt 900;`
+function writeCache(id, rows) {
+  try {
+    globalThis.localStorage?.setItem(CACHE_PREFIX + id, JSON.stringify({ t: Date.now(), rows }))
+  } catch {
+    // Kuota penuh: buang cache label lama sekali, lalu lanjut tanpa cache.
+    try {
+      const storage = globalThis.localStorage
+      Object.keys(storage).filter(key => key.startsWith(CACHE_PREFIX)).forEach(key => storage.removeItem(key))
+    } catch { /* abaikan */ }
   }
-  if (kind === 'water') {
-    body = `nwr["waterway"~"^(river|canal|stream)$"]["name"]${box};nwr["natural"="water"]["name"]${box};`
-    return `${head}${body});out tags center qt 500;`
-  }
-  const classes = kind === 'roadsMajor' ? MAJOR_ROADS : Object.keys(ROAD)
-  body = `way["highway"~"^(${classes.join('|')})$"]["name"]${box};`
-  return `${head}${body});out tags center qt 900;`
 }
 
-export function normalizeElements(elements = []) {
-  const out = []
-  for (const el of elements) {
-    const info = classifyTags(el.tags)
-    if (!info) continue
-    const lat = el.lat ?? el.center?.lat
-    const lng = el.lon ?? el.center?.lon
-    if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue
-    out.push({ key: `${el.type}${el.id}`, name: String(el.tags.name).trim(), lat, lng, ...info })
-  }
-  return out
-}
-
-const overlaps = (a, b) => a.x1 < b.x2 && a.x2 > b.x1 && a.y1 < b.y2 && a.y2 > b.y1
-
-/**
- * Memilih label yang ditampilkan: urut prioritas, tanpa tumpang tindih, dan tanpa
- * pengulangan nama yang sama berdekatan. Fungsi murni (dapat diuji tanpa peta).
- */
-export function selectLabels(candidates, { project, width, height, max = 260, pad = 30 }) {
-  const sorted = [...candidates].sort((a, b) => a.rank - b.rank || a.name.length - b.name.length).slice(0, 3000)
-  const rects = []
-  const chosen = []
-  const sameName = new Map()
-  for (const entry of sorted) {
-    if (chosen.length >= max) break
-    const p = project(entry)
-    if (p.x < -pad || p.y < -pad || p.x > width + pad || p.y > height + pad) continue
-    const w = entry.name.length * entry.size * 0.58 + 10
-    const h = entry.size + 6
-    const rect = { x1: p.x - w / 2, y1: p.y - h / 2, x2: p.x + w / 2, y2: p.y + h / 2 }
-    if (rects.some(r => overlaps(r, rect))) continue
-    const minGap = entry.kind === 'place' ? 60 : 280
-    const previous = sameName.get(entry.name.toLowerCase()) || []
-    if (previous.some(q => Math.hypot(q.x - p.x, q.y - p.y) < minGap)) continue
-    previous.push(p); sameName.set(entry.name.toLowerCase(), previous)
-    rects.push(rect)
-    chosen.push({ entry, point: p })
-  }
-  return chosen
-}
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 
 export const OsmLabelLayer = L.Layer.extend({
   options: {
-    pane: 'overlayPane', theme: 'light', attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>',
-    maxLabels: 260, debounceMs: 350, concurrency: 2, timeoutMs: 20000, failureLimit: 4, retryAfterMs: 60000,
+    pane: 'overlayPane', theme: 'light', staticUrl: DEFAULT_STATIC_LABELS_URL,
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> &middot; <a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a>',
+    vectorTiles: true, tileJsonUrl: DEFAULT_TILEJSON, concurrencyVt: 6,
+    maxLabels: 260, debounceMs: 350, concurrency: 1, minGapMs: 400, timeoutMs: 30000, failureLimit: 4, retryAfterMs: 60000,
   },
 
   initialize(options) {
     L.setOptions(this, options)
-    this._entries = new Map() // key -> entry (semua label yang sudah diunduh)
+    this._entries = new Map() // key -> entry
     this._loaded = new Set() // `${kind}:${i}:${j}:${size}`
     this._inflight = new Set()
     this._failedAt = new Map()
     this._queue = []
     this._active = 0
+    this._activeBy = { vt: 0, op: 0 }
+    this._vtOff = !this.options.vectorTiles
+    this._vtOk = false
+    this._vtFailures = 0
+    this._vtTemplatePromise = null
+    this._deadEndpoints = new Set()
     this._markers = new Map()
     this._failures = 0
     this._everSucceeded = false
     this._unavailable = false
+    this._staticBox = null
+    this._status = 'idle'
+    this._lastRequestAt = 0
+  },
+
+  /** 'idle' | 'loading' | 'ready' | 'error' */
+  getStatus() { return this._status },
+  getLabelCount() { return this._markers.size },
+
+  // Idle: 'error' bila permintaan gagal dan belum ada satu pun nama yang termuat; selain itu 'ready'.
+  _idleStatus() {
+    return this._unavailable || (this._failures > 0 && this._entries.size === 0) ? 'error' : 'ready'
+  },
+
+  _setStatus(status) {
+    if (status === this._status) return
+    this._status = status
+    this.fire('status', { status })
   },
 
   onAdd(map) {
     this._map = map
     map.on('moveend', this._onMove, this)
-    this._onMove()
+    this._loadStatic().finally(() => this._onMove())
   },
 
   onRemove(map) {
@@ -164,43 +113,188 @@ export const OsmLabelLayer = L.Layer.extend({
     this._map = null
   },
 
+  /** Mencoba lagi setelah kegagalan (dipanggil tombol "Coba lagi"). */
+  retry() {
+    this._failedAt.clear()
+    this._failures = 0
+    this._unavailable = false
+    this._vtOff = !this.options.vectorTiles
+    this._vtFailures = 0
+    this._vtTemplatePromise = null
+    this._deadEndpoints.clear()
+    this._setStatus('idle')
+    this._onMove()
+  },
+
+  async _loadStatic() {
+    const url = this.options.staticUrl
+    if (!url || this._staticTried) return
+    this._staticTried = true
+    try {
+      const doFetch = this.options.fetchImpl || globalThis.fetch
+      const response = await doFetch(url, { headers: { Accept: 'application/json' } })
+      if (!response.ok) return
+      const data = await response.json() // SPA fallback (index.html) gagal di sini dan diabaikan
+      if (!Array.isArray(data?.items) || !Array.isArray(data?.bbox)) return
+      for (const row of data.items) {
+        const entry = fromCompact(row)
+        if (entry) this._entries.set(entry.key, entry)
+      }
+      this._staticBox = data.bbox // [south, west, north, east]
+      this._everSucceeded = true
+    } catch { /* file statis tidak ada: pakai Overpass */ }
+  },
+
+  _insideStatic(cell) {
+    const box = this._staticBox
+    if (!box) return false
+    const [s, w, n, e] = [cell.j * cell.size, cell.i * cell.size, (cell.j + 1) * cell.size, (cell.i + 1) * cell.size]
+    return s >= box[0] && w >= box[1] && n <= box[2] && e <= box[3]
+  },
+
   _onMove() {
     this._layout()
     clearTimeout(this._timer)
     this._timer = setTimeout(() => this._refresh(), this.options.debounceMs)
   },
 
+  _tileInsideStatic(z, x, y) {
+    const box = this._staticBox
+    if (!box) return false
+    const n = 2 ** z
+    const west = (x / n) * 360 - 180; const east = ((x + 1) / n) * 360 - 180
+    const lat = t => (Math.atan(Math.sinh(Math.PI * (1 - (2 * t) / n))) * 180) / Math.PI
+    return lat(y + 1) >= box[0] && west >= box[1] && lat(y) <= box[2] && east <= box[3]
+  },
+
+  _recentlyFailed(id) {
+    const failedAt = this._failedAt.get(id)
+    return Boolean(failedAt) && Date.now() - failedAt < this.options.retryAfterMs
+  },
+
   _refresh() {
     const map = this._map
     if (!map) return
+    const zoom = map.getZoom()
     const bounds = map.getBounds().pad(0.15)
     const box = { south: bounds.getSouth(), west: bounds.getWest(), north: bounds.getNorth(), east: bounds.getEast() }
     const wanted = []
-    for (const { kind, cell } of fetchPlan(map.getZoom())) {
-      for (const c of cellsForBounds(box, cell)) {
-        const id = `${kind}:${c.i}:${c.j}:${c.size}`
-        const failedAt = this._failedAt.get(id)
-        if (this._loaded.has(id) || this._inflight.has(id) || (failedAt && Date.now() - failedAt < this.options.retryAfterMs)) continue
-        wanted.push({ id, kind, cell: c })
+    if (!this._vtOff) {
+      // Sumber utama: tile vektor. Zoom tile mengikuti zoom peta (11..14; data tersedia sampai 14).
+      if (zoom >= 11) {
+        const z = Math.min(14, Math.round(zoom))
+        for (const { x, y } of tilesForBounds(box, z)) {
+          const id = `vt:${z}:${x}:${y}`
+          if (this._loaded.has(id) || this._inflight.has(id) || this._recentlyFailed(id) || this._tileInsideStatic(z, x, y)) continue
+          wanted.push({ type: 'vt', id, z, x, y })
+        }
+      }
+    } else {
+      for (const { kind, cell } of fetchPlan(zoom)) {
+        for (const c of cellsForBounds(box, cell)) {
+          const id = `${kind}:${c.i}:${c.j}:${c.size}`
+          if (this._loaded.has(id) || this._inflight.has(id) || this._insideStatic(c)) continue
+          const cached = readCache(id)
+          if (cached) {
+            cached.forEach(row => { const entry = fromCompact(row); if (entry) this._entries.set(entry.key, entry) })
+            this._loaded.add(id)
+            continue
+          }
+          if (this._recentlyFailed(id)) continue
+          wanted.push({ type: 'op', id, kind, cell: c })
+        }
       }
     }
     this._queue = wanted // antrean lama (area yang sudah ditinggalkan) dibuang
+    this._layout()
+    if (wanted.length) this._setStatus('loading')
+    else if (!this._active) this._setStatus(this._idleStatus())
     this._pump()
   },
 
+  _limit(type) { return type === 'vt' ? this.options.concurrencyVt : this.options.concurrency },
+
   _pump() {
-    while (this._map && this._active < this.options.concurrency && this._queue.length) {
-      const job = this._queue.shift()
+    if (!this._map) return
+    for (let i = 0; i < this._queue.length;) {
+      const job = this._queue[i]
+      if (this._activeBy[job.type] >= this._limit(job.type)) { i += 1; continue }
+      this._queue.splice(i, 1)
       this._inflight.add(job.id)
       this._active += 1
-      this._run(job).finally(() => { this._inflight.delete(job.id); this._active -= 1; this._pump() })
+      this._activeBy[job.type] += 1
+      const work = job.type === 'vt' ? this._runTile(job) : this._runOverpass(job)
+      work.finally(() => {
+        this._inflight.delete(job.id)
+        this._active -= 1
+        this._activeBy[job.type] -= 1
+        if (!this._queue.length && !this._active) this._setStatus(this._idleStatus())
+        this._pump()
+      })
     }
   },
 
-  async _run({ id, kind, cell }) {
+  _disableVectorTiles(error) {
+    this._vtOff = true
+    this._lastError = error
+    this._queue = this._queue.filter(job => job.type !== 'vt')
+    console.warn('[SIMTARU WebGIS] Tile vektor nama tempat tidak terjangkau; mencoba Overpass.', error)
+    setTimeout(() => this._refresh(), 0) // rencanakan ulang memakai Overpass
+  },
+
+  async _vtTemplate() {
+    if (!this._vtTemplatePromise) {
+      const doFetch = this.options.fetchImpl || globalThis.fetch
+      this._vtTemplatePromise = (async () => {
+        const response = await doFetch(this.options.tileJsonUrl)
+        if (!response.ok) throw new Error(`TileJSON HTTP ${response.status}`)
+        const json = await response.json()
+        const template = json?.tiles?.[0]
+        if (typeof template !== 'string') throw new Error('TileJSON tidak memuat alamat tile')
+        return template
+      })().catch(error => { this._vtTemplatePromise = null; throw error })
+    }
+    return this._vtTemplatePromise
+  },
+
+  async _runTile({ id, z, x, y }) {
+    let template
+    try { template = await this._vtTemplate() } catch (error) { this._disableVectorTiles(error); return }
+    const doFetch = this.options.fetchImpl || globalThis.fetch
+    const controller = typeof AbortController === 'function' ? new AbortController() : null
+    const timer = controller ? setTimeout(() => controller.abort(), this.options.timeoutMs) : null
+    try {
+      const response = await doFetch(template.replace('{z}', z).replace('{x}', x).replace('{y}', y), { signal: controller?.signal })
+      if (response.status === 404 || response.status === 204) { this._loaded.add(id); return } // tile kosong (mis. laut)
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      const found = decodeLabelTile(await response.arrayBuffer(), z, x, y)
+      found.forEach(entry => this._entries.set(entry.key, entry))
+      this._loaded.add(id)
+      this._failures = 0
+      this._vtFailures = 0
+      this._vtOk = true
+      this._unavailable = false
+      this._everSucceeded = true
+      this._layout()
+    } catch (error) {
+      this._lastError = error
+      this._failedAt.set(id, Date.now())
+      this._failures += 1
+      this._vtFailures += 1
+      if (!this._vtOk && this._vtFailures >= 3) this._disableVectorTiles(error)
+    } finally {
+      clearTimeout(timer)
+    }
+  },
+
+  async _runOverpass({ id, kind, cell }) {
+    const wait = this._lastRequestAt + this.options.minGapMs - Date.now()
+    if (wait > 0) await sleep(wait) // Overpass publik membatasi permintaan beruntun
+    this._lastRequestAt = Date.now()
     const query = buildQuery(kind, cell)
     const doFetch = this.options.fetchImpl || globalThis.fetch
-    const endpoints = this.options.endpoints || DEFAULT_ENDPOINTS
+    const endpoints = (this.options.endpoints || DEFAULT_ENDPOINTS).filter(url => !this._deadEndpoints.has(url))
+    const problems = []
     for (const url of endpoints) {
       const controller = typeof AbortController === 'function' ? new AbortController() : null
       const timer = controller ? setTimeout(() => controller.abort(), this.options.timeoutMs) : null
@@ -210,15 +304,23 @@ export const OsmLabelLayer = L.Layer.extend({
           headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         })
         if (!response.ok) throw new Error(`HTTP ${response.status}`)
-        const json = await response.json()
-        normalizeElements(json.elements).forEach(entry => this._entries.set(entry.key, entry))
+        const json = await response.json() // halaman error HTML/XML gagal di sini
+        // Overpass kadang membalas 200 dengan "runtime error" (timeout/memori); jangan di-cache sebagai kosong.
+        if (/runtime error|timed out|out of memory/i.test(json?.remark || '')) throw new Error(`Overpass: ${json.remark}`)
+        const found = normalizeElements(json.elements)
+        found.forEach(entry => this._entries.set(entry.key, entry))
+        writeCache(id, found.map(toCompact))
         this._loaded.add(id)
         this._failures = 0
+        this._unavailable = false
         this._everSucceeded = true
         this._layout()
         return
       } catch (error) {
-        this._lastError = error
+        // Nama domain tidak ditemukan / jaringan putus: jangan coba endpoint ini lagi pada sesi ini.
+        if (error instanceof TypeError) this._deadEndpoints.add(url)
+        problems.push(`${url} -> ${error.message}`)
+        this._lastError = new Error(problems.join('; '))
       } finally {
         clearTimeout(timer)
       }
@@ -227,7 +329,7 @@ export const OsmLabelLayer = L.Layer.extend({
     this._failures += 1
     if (!this._everSucceeded && !this._unavailable && this._failures >= this.options.failureLimit) {
       this._unavailable = true
-      console.warn('[SIMTARU WebGIS] Label OpenStreetMap tidak dapat dimuat; memakai label cadangan.', this._lastError)
+      console.warn('[SIMTARU WebGIS] Nama tempat tidak dapat dimuat dari tile vektor maupun Overpass.', this._lastError)
       this.fire('unavailable')
     }
   },
@@ -242,10 +344,7 @@ export const OsmLabelLayer = L.Layer.extend({
     this._entries.forEach(entry => {
       if (entry.min <= zoom && bounds.contains([entry.lat, entry.lng])) candidates.push(entry)
     })
-    const chosen = selectLabels(candidates, {
-      project: entry => map.latLngToContainerPoint([entry.lat, entry.lng]),
-      width: size.x, height: size.y, max: this.options.maxLabels,
-    })
+    const chosen = selectLabelsFor(map, candidates, size, this.options.maxLabels)
     const keep = new Set(chosen.map(({ entry }) => entry.key))
     this._markers.forEach((marker, key) => { if (!keep.has(key)) { marker.remove(); this._markers.delete(key) } })
     for (const { entry } of chosen) {
@@ -261,5 +360,12 @@ export const OsmLabelLayer = L.Layer.extend({
     }
   },
 })
+
+function selectLabelsFor(map, candidates, size, max) {
+  return selectLabels(candidates, {
+    project: entry => map.latLngToContainerPoint([entry.lat, entry.lng]),
+    width: size.x, height: size.y, max,
+  })
+}
 
 export const createOsmLabelLayer = options => new OsmLabelLayer(options)

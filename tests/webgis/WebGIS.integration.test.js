@@ -4,6 +4,7 @@
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
+import { createTileFetch } from './helpers/makeTile.mjs'
 
 const hits = { datasets: 0, plans: 0, layers: 0, features: [], fields: 0 }
 const square = (x, y) => [[[x, y], [x + 0.01, y], [x + 0.01, y + 0.01], [x, y + 0.01], [x, y]]]
@@ -49,8 +50,17 @@ const ctxStub = new Proxy({}, { get: (target, key) => (key in target ? target[ke
 
 // Layanan label OSM (Overpass) di-mock; elemen ditaruh relatif terhadap pusat peta aktif.
 let osmFeed = () => []
+let osmFail = false
+let vtImpl = null // fetch palsu tile vektor (OpenFreeMap); null = layanan tidak terjangkau
 beforeAll(() => {
-  globalThis.fetch = async () => ({ ok: true, json: async () => ({ elements: osmFeed() }) })
+  globalThis.fetch = async (url, init) => {
+    const u = String(url)
+    if (vtImpl && (u.includes('openfreemap') || u.includes('tiles.test'))) return vtImpl(u, init)
+    if (u.includes('/data/osm-labels')) return { ok: false, status: 404 } // file label statis belum dibuat
+    if (u.includes('openfreemap')) return { ok: false, status: 503 }
+    if (osmFail) throw new Error('jaringan putus')
+    return { ok: true, json: async () => ({ elements: osmFeed() }) }
+  }
   HTMLCanvasElement.prototype.getContext = () => ctxStub
   globalThis.ResizeObserver = class { observe() {} disconnect() {} unobserve() {} }
   Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => 900 })
@@ -76,6 +86,10 @@ async function toggle(index) { await planCheckbox(index).trigger('change'); awai
 const settle = () => vi.waitFor(() => expect(wrapper.vm.loadingLayerIds.length).toBe(0), { timeout: 4000 })
 
 beforeEach(() => {
+  localStorage.clear() // cache label OSM tidak boleh bocor antar-uji
+  osmFail = false
+  vtImpl = null
+  vi.spyOn(console, 'warn').mockImplementation(() => {}) // peringatan fallback label diharapkan di uji ini
   setActivePinia(createPinia())
   Object.assign(hits, { datasets: 0, plans: 0, layers: 0, features: [], fields: 0 })
   errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -245,6 +259,41 @@ describe('WebGIS publik', () => {
 
     await buttons().find(b => b.text() === 'OpenStreetMap').trigger('click')
     expect(pane.querySelectorAll('.simtaru-osm-label').length).toBe(0)
+    osmFeed = () => []
+  })
+
+  it('label gagal dimuat: status terlihat di peta dan "Coba lagi" memulihkan', async () => {
+    osmFail = true
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const map = await openMap()
+    await vi.waitFor(() => expect(wrapper.find('.simtaru-label-status').text()).toContain('belum dapat dimuat'), { timeout: 8000 })
+    const c = map.getCenter()
+    osmFail = false
+    osmFeed = () => [{ type: 'node', id: 1, lat: c.lat, lon: c.lng, tags: { name: 'Kampung Pulih', place: 'village' } }]
+    await wrapper.find('.simtaru-label-status button').trigger('click')
+    await vi.waitFor(() => expect(map.getPane(PANE.labels).textContent).toContain('Kampung Pulih'), { timeout: 8000 })
+    await vi.waitFor(() => expect(wrapper.find('.simtaru-label-status').exists()).toBe(false), { timeout: 8000 })
+    osmFeed = () => []
+    warn.mockRestore()
+  }, 20000)
+
+  it('nama tempat dari tile vektor (sumber utama) tampil tanpa memanggil Overpass', async () => {
+    let overpassCalled = false
+    osmFeed = () => { overpassCalled = true; return [] }
+    const center = [-0.49, 115.76] // sama dengan defaultCenter komponen
+    const tiles = createTileFetch({ lat: center[0], lng: center[1] })
+    vtImpl = tiles.impl
+    const map = await openMap()
+    map.setView(center, 15, { animate: false })
+    const pane = map.getPane(PANE.labels)
+    await vi.waitFor(() => {
+      const text = pane.textContent
+      expect(text).toContain('Kampung Sendawar')
+      expect(text).toContain('Sungai Nyuatan')
+    }, { timeout: 5000 })
+    expect(tiles.calls.tileJson).toBe(1)
+    expect(overpassCalled, 'Overpass tidak boleh dipanggil bila tile vektor tersedia').toBe(false)
+    await vi.waitFor(() => expect(wrapper.find('.simtaru-label-status').exists(), 'indikator memuat harus hilang setelah selesai').toBe(false), { timeout: 5000 })
     osmFeed = () => []
   })
 
