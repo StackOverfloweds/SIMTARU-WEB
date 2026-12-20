@@ -1,13 +1,13 @@
 <script setup>
 import { computed, ref, onMounted, onUnmounted } from 'vue'
 import { useAuthStore } from '../stores/auth'
-import { adminNotificationApi } from '../services/simtaru'
+import { adminNotificationApi, simtaruApi } from '../services/simtaru'
 import { unwrap } from '../services/api'
 import { useRoute, useRouter, RouterLink, RouterView } from 'vue-router'
 import {
   LayoutDashboard, Map, Database, FileText, Users, Newspaper, ImagePlus, Images, Palette, ClipboardCheck,
   ClipboardList, ScrollText, Settings, MapPinned, ShieldCheck, ChevronLeft, ChevronRight, Tags, MessageSquareWarning,
-  Menu, X, Bell, LogOut, ChevronDown, PanelLeftClose, PanelLeftOpen, UserRound, Clock3,
+  Menu, X, Bell, LogOut, ChevronDown, PanelLeftClose, PanelLeftOpen, UserRound, Clock3, Layers3,
 } from 'lucide-vue-next'
 
 const route = useRoute()
@@ -18,6 +18,7 @@ const collapsed = ref(false)
 const profileOpen = ref(false)
 const notificationOpen = ref(false)
 const notifications = ref([])
+const adminLogoUrl = ref('')
 let notificationPoller = null
 let previousNotificationIds = new Set()
 let notificationsInitialized = false
@@ -88,6 +89,16 @@ const notificationTime = (value) => {
   const seconds = Math.max(0, Math.floor((Date.now() - date.getTime()) / 1000))
   return seconds < 60 ? `${seconds} dtk lalu` : `${Math.floor(seconds / 60)} mnt lalu`
 }
+async function loadAdminBranding() {
+  try {
+    const content = unwrap(await simtaruApi.siteContent.publicIndex()) || {}
+    adminLogoUrl.value = content['branding.logo']?.url || ''
+  } catch {
+    adminLogoUrl.value = ''
+  }
+}
+function handleAdminLogoError() { adminLogoUrl.value = '' }
+
 async function loadNotifications() {
   if (!auth.isAuthenticated) return
   try {
@@ -139,6 +150,7 @@ async function signOut() {
   try { await auth.logout() } finally { router.replace('/login') }
 }
 onMounted(() => {
+  loadAdminBranding()
   loadNotifications()
   notificationPoller = window.setInterval(loadNotifications, 2000)
   document.addEventListener('visibilitychange', handleNotificationVisibility)
@@ -158,7 +170,7 @@ onUnmounted(() => {
     <Transition name="admin-mobile-shade"><button v-if="mobileOpen" class="admin-mobile-shade" aria-label="Tutup menu" @click="mobileOpen = false"></button></Transition>
     <aside class="admin-sidebar" :class="{ 'admin-sidebar--mobile-open': mobileOpen }">
       <div class="admin-sidebar__brand">
-        <span class="admin-brand-mark"><Layers3 :size="23"/></span>
+        <span class="admin-brand-mark"><img v-if="adminLogoUrl" :src="adminLogoUrl" alt="Logo SIMTARU" @error="handleAdminLogoError"/><Layers3 v-else :size="23"/></span>
         <span v-if="!collapsed" class="admin-brand-copy"><strong>SIMTARU<span>.</span></strong><small>ADMINISTRATION</small></span>
         <button class="admin-sidebar__mobile-close" aria-label="Tutup menu" @click="mobileOpen = false"><X :size="18"/></button>
       </div>
@@ -238,3 +250,7 @@ onUnmounted(() => {
     </div>
   </div>
 </template>
+
+<style scoped>
+.admin-brand-mark img{width:100%;height:100%;object-fit:contain;padding:3px;border-radius:inherit;display:block}
+</style>

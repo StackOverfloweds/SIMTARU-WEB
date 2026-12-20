@@ -49,17 +49,22 @@ onMounted(loadBranding)
 
       <div>
         <h4>NAVIGASI</h4>
-        <RouterLink to="/#profil">Tentang SIMTARU</RouterLink>
-        <RouterLink to="/#wilayah">Informasi Wilayah</RouterLink>
-        <RouterLink to="/webgis">WebGIS Tata Ruang</RouterLink>
-        <RouterLink to="/dokumen">Dokumen Tata Ruang</RouterLink>
+        <RouterLink :to="{ name: 'public.home' }">Beranda</RouterLink>
+        <RouterLink :to="{ name: 'public.profil' }">Profil Instansi</RouterLink>
+        <RouterLink :to="{ name: 'public.webgis' }">WebGIS Tata Ruang</RouterLink>
+        <RouterLink :to="{ name: 'public.publications' }">Publikasi</RouterLink>
+        <RouterLink :to="{ name: 'public.dokumen' }">Dokumen Tata Ruang</RouterLink>
+        <RouterLink :to="{ name: 'public.gallery' }">Galeri Foto</RouterLink>
+        <RouterLink :to="{ name: 'public.service-guide' }">Panduan Layanan</RouterLink>
+        <RouterLink :to="{ name: 'public.faq' }">FAQ</RouterLink>
       </div>
 
       <div>
         <h4>LAYANAN</h4>
-        <RouterLink to="/berita">Berita & Informasi</RouterLink>
-        <RouterLink to="/pengaduan">Pengaduan Masyarakat</RouterLink>
-        <RouterLink to="/login">Login Pengelola</RouterLink>
+        <RouterLink :to="{ name: 'public.permit-application' }">Layanan Pengajuan Izin Usaha</RouterLink>
+        <RouterLink :to="{ name: 'public.pengaduan' }">Komentar & Pengaduan</RouterLink>
+        <RouterLink :to="{ name: 'public.video' }">Video</RouterLink>
+        <RouterLink :to="{ name: 'auth.login' }">Login Pengelola</RouterLink>
       </div>
 
       <div>

@@ -1,24 +1,23 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { Map, MapPinned, FileArchive, ClipboardList, LockKeyhole, ArrowUpRight, BookOpen } from 'lucide-vue-next'
+import { Map, MapPinned, ClipboardCheck, ClipboardList, ArrowUpRight, BookOpen } from 'lucide-vue-next'
 import { simtaruApi } from '@/services/simtaru'
 import { unwrap } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 
 const router=useRouter(), auth=useAuthStore()
 const guides=ref([]), loading=ref(false), expanded=ref('webgis-rtrw')
-const iconMap={'webgis-rtrw':MapPinned,'webgis-rdtr':Map,'shp':FileArchive,'non-shp':LockKeyhole}
-const publicGuides=computed(()=>guides.value.length?guides.value:[
+const iconMap={'webgis-rtrw':MapPinned,'webgis-rdtr':Map,'permit':ClipboardCheck,'shp':ClipboardCheck}
+const publicGuides=computed(()=>{ const source=guides.value.length?guides.value:[
  {id:'webgis-rtrw',type:'webgis-rtrw',title:'Panduan WebGIS RTRW',description:'Panduan melihat informasi Rencana Tata Ruang Wilayah.',steps:['Buka Peta Wilayah.','Pilih data RTRW yang tersedia.','Aktifkan layer untuk menampilkan informasi peta.'],enabled:true},
  {id:'webgis-rdtr',type:'webgis-rdtr',title:'Panduan WebGIS RDTR',description:'Panduan melihat informasi Rencana Detail Tata Ruang.',steps:['Buka Peta Wilayah.','Pilih data RDTR yang tersedia.','Aktifkan layer dan klik objek untuk melihat atribut.'],enabled:true},
- {id:'shp',type:'shp',title:'Pengajuan Izin Usaha dengan SHP',description:'Ajukan permohonan dengan melampirkan berkas SHP.',steps:['Masuk ke akun SIMTARU.','Siapkan arsip ZIP yang berisi .shp, .shx, .dbf, dan .prj dengan nama dasar yang sama.','Isi data usaha dan koordinat X/Y EPSG:4326.','Kirim pengajuan untuk diperiksa petugas.'],enabled:true},
- {id:'non-shp',type:'non-shp',title:'Pengajuan Tanpa SHP',description:'Layanan ini belum dibuka.',steps:[],enabled:false},
-])
+ {id:'permit',type:'permit',title:'Layanan Pengajuan Izin Usaha',description:'Ajukan permohonan dengan data lokasi menggunakan berkas Shapefile (SHP) atau titik koordinat tanpa SHP.',steps:['Masuk ke akun SIMTARU menggunakan akun terdaftar.','Lengkapi identitas pemohon dan informasi rencana kegiatan usaha.','Pilih metode informasi lokasi: unggah arsip SHP (ZIP berisi .shp, .shx, .dbf, dan .prj) atau masukkan koordinat X (Longitude) dan Y (Latitude) dalam EPSG:4326.','Lengkapi dokumen persyaratan, periksa kembali data, lalu kirim pengajuan untuk diverifikasi petugas.'],enabled:true},
+]; return source.filter(item=>item.type!=='non-shp').map(item=>item.type==='shp'?{...item,id:'permit',type:'permit',title:'Layanan Pengajuan Izin Usaha',description:'Gunakan SHP atau input koordinat tanpa SHP melalui satu formulir pengajuan.',steps:['Masuk ke akun SIMTARU menggunakan akun terdaftar.','Lengkapi identitas pemohon dan informasi rencana kegiatan usaha.','Pilih unggah arsip SHP atau input koordinat X (Longitude) dan Y (Latitude) EPSG:4326.','Lengkapi dokumen persyaratan dan kirim pengajuan untuk diverifikasi petugas.']}:item) })
 async function load(){loading.value=true;try{const d=unwrap(await simtaruApi.siteContent.publicIndex());guides.value=d?.['service.guides']||[]}catch{}finally{loading.value=false}}
 function action(item){
  if(item.type==='webgis-rtrw'||item.type==='webgis-rdtr')router.push('/webgis')
- else if(item.type==='shp')router.push(auth.isAuthenticated?'/pengajuan-izin-usaha':{path:'/login',query:{redirect:'/pengajuan-izin-usaha'}})
+ else if(item.type==='permit'||item.type==='shp')router.push(auth.isAuthenticated?'/i7z2':{path:'/q7m2',query:{redirect:'/i7z2'}})
 }
 onMounted(load)
 </script>
@@ -26,7 +25,7 @@ onMounted(load)
 <main class="service-page">
  <section class="service-hero"><span>PUSAT INFORMASI LAYANAN</span><h1>Panduan Layanan SIMTARU</h1><p>Pelajari penggunaan WebGIS, informasi rencana tata ruang, dan prosedur pengajuan layanan izin usaha.</p></section>
  <section class="service-wrap">
-  <div class="service-intro"><BookOpen/><div><h2>Petunjuk penggunaan layanan</h2><p>Pilih panduan untuk membaca tahapan dan persyaratan. Layanan pengajuan izin usaha dengan SHP memerlukan akun SIMTARU.</p></div></div>
+  <div class="service-intro"><BookOpen/><div><h2>Petunjuk penggunaan layanan</h2><p>Pilih panduan untuk membaca tahapan dan persyaratan. Pengajuan izin usaha menyediakan pilihan unggah SHP maupun input koordinat tanpa SHP.</p></div></div>
   <div v-if="loading" class="service-loading">Memuat panduan layanan...</div>
   <div class="service-cards">
    <article v-for="item in publicGuides" :key="item.id" class="service-card" :class="{disabled:!item.enabled}">
@@ -34,10 +33,9 @@ onMounted(load)
     <h2>{{item.title}}</h2><p>{{item.description}}</p>
     <button v-if="item.enabled" @click="expanded=expanded===item.id?'':item.id">{{expanded===item.id?'Tutup panduan':'Lihat panduan'}}</button>
     <button v-else disabled>Belum dibuka</button>
-    <div v-if="expanded===item.id&&item.enabled" class="service-steps"><ol><li v-for="step in item.steps" :key="step">{{step}}</li></ol><button v-if="item.type==='shp'" class="service-apply" @click="action(item)">Mulai Pengajuan <ArrowUpRight :size="15"/></button><button v-else-if="item.type.startsWith('webgis')" class="service-apply" @click="action(item)">Buka WebGIS <ArrowUpRight :size="15"/></button></div>
+    <div v-if="expanded===item.id&&item.enabled" class="service-steps"><ol><li v-for="step in item.steps" :key="step">{{step}}</li></ol><button v-if="item.type==='permit'||item.type==='shp'" class="service-apply" @click="action(item)">Mulai Pengajuan <ArrowUpRight :size="15"/></button><button v-else-if="item.type.startsWith('webgis')" class="service-apply" @click="action(item)">Buka WebGIS <ArrowUpRight :size="15"/></button></div>
    </article>
   </div>
-  <aside class="service-note"><LockKeyhole/><p><strong>Informasi layanan Non-SHP:</strong> pengajuan tanpa SHP belum dibuka. Sistem tidak menerima atau memproses pengajuan Non-SHP sampai ada kebijakan pembukaan layanan.</p></aside>
  </section>
 </main>
 </template>
