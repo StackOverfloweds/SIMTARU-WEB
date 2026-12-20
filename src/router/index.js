@@ -190,6 +190,19 @@ router.beforeEach(async (to) => {
 // session-scoped opaque path. The route name remains the source of truth.
 router.afterEach((to, from, failure) => {
   if (failure || !to.name || to.name === 'dynamic-route-resolver') return
+  if (['public', 'webgis'].includes(to.meta.layout)) {
+    import('../services/simtaru').then(({ simtaruApi }) => {
+      let visitorToken = ''
+      try {
+        visitorToken = localStorage.getItem('simtaru-visitor-token') || ''
+        if (!visitorToken) {
+          visitorToken = globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`
+          localStorage.setItem('simtaru-visitor-token', visitorToken)
+        }
+      } catch { visitorToken = '' }
+      if (visitorToken) simtaruApi.publicStatistics.visit({ visitor_token: visitorToken, page: to.name }).catch(() => {})
+    }).catch(() => {})
+  }
   const map = readDynamicRouteMap()
   const opaquePath = createOpaquePath()
   map[opaquePath] = String(to.name)
