@@ -3,6 +3,10 @@ import api from './api'
 // Endpoint map mengikuti routes/api.php yang diberikan.
 // API_BASE_URL default: http://127.0.0.1:8000/api/v1
 export const simtaruApi = {
+  publicStatistics: {
+    summary: () => api.get('/public/statistics'),
+    visit: (payload) => api.post('/public/visits', payload, { skipGlobalLoading: true }),
+  },
   siteContent: {
     publicIndex: () => api.get('/public/site-content'),
     adminList: () => api.get('/site-content'),

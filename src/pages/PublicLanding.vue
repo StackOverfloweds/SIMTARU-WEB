@@ -1,6 +1,6 @@
 <script setup>
 import { onMounted, onUnmounted, ref } from 'vue'
-import { ArrowRight, ArrowUpRight, MapPinned, FileText, Newspaper, MessageSquareText, ClipboardCheck, Layers3, ShieldCheck, Compass } from 'lucide-vue-next'
+import { ArrowRight, ArrowUpRight, MapPinned, FileText, Newspaper, MessageSquareText, ClipboardCheck, Users, Layers3, ShieldCheck, Compass } from 'lucide-vue-next'
 import GovernmentCampus3D from '@/components/public/GovernmentCampus3D.vue'
 import { simtaruApi } from '@/services/simtaru'
 import { unwrap, API_BASE_URL } from '@/services/api'
@@ -258,6 +258,24 @@ async function loadLandingNews() {
   }
 }
 
+
+const publicCounters = ref({ visitors: 0, permits: 0, interactions: 0 })
+const countersUpdatedAt = ref(null)
+let countersPoller = null
+async function loadPublicCounters() {
+  try {
+    const payload = unwrap(await simtaruApi.publicStatistics.summary())
+    const data = payload?.data || payload || {}
+    publicCounters.value = {
+      visitors: Number(data.visitors || 0),
+      permits: Number(data.permit_applications || 0),
+      interactions: Number(data.public_interactions || 0),
+    }
+    countersUpdatedAt.value = new Date()
+  } catch { /* statistik tidak boleh mengganggu konten beranda */ }
+}
+const formatPublicCount = (value) => Number(value || 0).toLocaleString('id-ID')
+
 onMounted(() => {
   loadLandingNews()
   loadHeroSlides()
@@ -268,6 +286,9 @@ onUnmounted(() => {
   if (collageTimer) window.clearInterval(collageTimer)
   clearIntroTimers()
 })
+
+onMounted(() => { loadPublicCounters(); countersPoller = window.setInterval(loadPublicCounters, 10000) })
+onUnmounted(() => { if (countersPoller) window.clearInterval(countersPoller) })
 </script>
 
 <template>
@@ -355,6 +376,16 @@ onUnmounted(() => {
     <div class="feature-band__copy"><div class="section-overline section-overline--gold">PETA INTERAKTIF</div><h2>Pahami ruang melalui <em>data spasial.</em></h2><p>Jelajahi peta tematik, kenali informasi lokasi, dan lihat data wilayah melalui layanan WebGIS SIMTARU.</p><RouterLink to="/webgis" class="feature-link">Buka WebGIS <ArrowUpRight :size="17"/></RouterLink></div>
   </div></section>
 
+  <section class="public-statistics page-container" aria-label="Statistik layanan SIMTARU">
+    <div class="public-statistics__heading"><span>DATA PARTISIPASI PUBLIK</span><h2>SIMTARU dalam angka</h2><p>Ringkasan aktivitas masyarakat yang tercatat di sistem.</p></div>
+    <div class="public-statistics__grid">
+      <article class="public-statistics__item"><span class="public-statistics__icon"><Users :size="21"/></span><strong>{{ formatPublicCount(publicCounters.visitors) }}</strong><span>Total Pengunjung</span></article>
+      <article class="public-statistics__item"><span class="public-statistics__icon"><ClipboardCheck :size="21"/></span><strong>{{ formatPublicCount(publicCounters.permits) }}</strong><span>Total Pengajuan Izin Usaha</span></article>
+      <article class="public-statistics__item"><span class="public-statistics__icon"><MessageSquareText :size="21"/></span><strong>{{ formatPublicCount(publicCounters.interactions) }}</strong><span>Total Komentar & Pengaduan</span></article>
+    </div>
+    <small class="public-statistics__updated">{{ countersUpdatedAt ? `Diperbarui otomatis · ${countersUpdatedAt.toLocaleTimeString('id-ID')}` : 'Memuat statistik...' }}</small>
+  </section>
+
   <section id="publikasi" class="news-section page-container">
     <div class="section-heading-row"><div><div class="section-overline">PUSAT INFORMASI</div><h2>Informasi <em>terkini.</em></h2></div><RouterLink to="/berita" class="text-link">Lihat seluruh informasi <ArrowRight :size="16"/></RouterLink></div>
     <div v-if="newsLoading" class="landing-news-state">Memuat informasi terbaru dari SIMTARU...</div>
@@ -382,3 +413,6 @@ onUnmounted(() => {
   <section class="public-cta"><div class="page-container public-cta__inner"><div><div class="section-overline section-overline--gold">MULAI JELAJAHI</div><h2>Ruang yang terencana,<br><em>masa depan bersama.</em></h2></div><RouterLink to="/webgis" class="btn-gold">Jelajahi SIMTARU <ArrowRight :size="17"/></RouterLink></div></section>
 </main>
 </template>
+<style scoped>
+.public-statistics{padding-top:58px;padding-bottom:58px}.public-statistics__heading{text-align:center;margin-bottom:25px}.public-statistics__heading>span{font-size:10px;letter-spacing:2px;font-weight:900;color:var(--color-accent)}.public-statistics__heading h2{font-size:clamp(24px,3vw,34px);margin:9px 0;color:var(--color-primary-dark)}.public-statistics__heading p{font-size:13px;color:#7b8a9b}.public-statistics__grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}.public-statistics__item{display:flex;flex-direction:column;align-items:center;gap:8px;padding:25px 16px;border:1px solid #e5ebf1;border-radius:15px;background:#fff;box-shadow:0 8px 24px rgba(25,55,85,.045)}.public-statistics__icon{width:42px;height:42px;display:grid;place-items:center;border-radius:12px;background:#edf4f8;color:var(--color-primary)}.public-statistics__item strong{font-size:clamp(27px,4vw,38px);line-height:1.1;color:var(--color-primary-dark);font-variant-numeric:tabular-nums}.public-statistics__item>span:last-child{font-size:12px;color:#718197;font-weight:700;text-align:center}.public-statistics__updated{display:block;text-align:center;margin-top:13px;color:#98a4b2;font-size:10px}@media(max-width:650px){.public-statistics__grid{grid-template-columns:1fr}.public-statistics{padding-top:38px;padding-bottom:38px}}
+</style>
