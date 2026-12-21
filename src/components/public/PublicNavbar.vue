@@ -103,6 +103,14 @@ const toggleAccountMenu = () => {
   accountMenuOpen.value = !accountMenuOpen.value
 }
 
+// Dropdown desktop murni CSS (:hover/:focus-within), tanpa state. Klik salah
+// satu tujuan memberi fokus ke link itu secara persisten pada beberapa
+// browser, jadi :focus-within tetap aktif dan dropdown tidak tertutup
+// otomatis setelah navigasi. Lepas fokusnya begitu diklik.
+const blurDropdownItem = (event) => {
+  event.currentTarget?.blur()
+}
+
 async function loadBranding() {
   try {
     const content = unwrap(await simtaruApi.siteContent.publicIndex()) || {}
@@ -185,6 +193,7 @@ onUnmounted(() => {
               :key="item.label"
               :to="item.to"
               class="public-nav__dropdown-item"
+              @click="blurDropdownItem"
             >
               {{ item.label }}
             </RouterLink>
@@ -208,6 +217,7 @@ onUnmounted(() => {
               :key="item.label"
               :to="item.to"
               class="public-nav__dropdown-item"
+              @click="blurDropdownItem"
             >
               {{ item.label }}
             </RouterLink>
