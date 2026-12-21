@@ -10,6 +10,29 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
     <link rel="icon" type="image/x-icon" href="/public/simtaru-favicon.ico" />
     <title>SIMTARU — Portal Informasi Tata Ruang Kabupaten Kutai Barat</title>
+    <script>
+      (function () {
+        try {
+          var cached = JSON.parse(localStorage.getItem('simtaru-theme-cache') || 'null');
+          if (!cached || !cached.palette) return;
+          var root = document.documentElement;
+          var p = cached.palette;
+          root.dataset.theme = cached.theme || 'samudra';
+          root.style.setProperty('--color-primary', p.primary);
+          root.style.setProperty('--color-brand', p.primary);
+          root.style.setProperty('--color-primary-dark', p.dark);
+          root.style.setProperty('--color-brand-dark', p.dark);
+          root.style.setProperty('--color-primary-light', p.light);
+          root.style.setProperty('--color-accent', p.accent);
+          root.style.setProperty('--color-gold', p.accent);
+          root.style.setProperty('--color-accent-hover', p.accentHover);
+          root.style.setProperty('--color-background', p.background);
+          root.style.setProperty('--color-page', p.background);
+          root.style.setProperty('--color-surface', p.surface);
+          root.style.setProperty('--color-panel', p.surface);
+        } catch (e) { /* localStorage disabled/unavailable: fall back to default tokens.css theme */ }
+      })();
+    </script>
   </head>
   <body>
     <div id="app"></div>
