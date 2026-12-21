@@ -32,6 +32,7 @@ import PublicServiceGuide from '../pages/PublicServiceGuide.vue'
 import PublicPublication from '../pages/PublicPublication.vue'
 import MyAccountProfile from '../pages/account/MyAccountProfile.vue'
 import { useAuthStore } from '../stores/auth'
+import NotFound from '../pages/NotFound.vue'
 
 const adminModules = [
   { path: 'm7t4', name: 'admin.site-content', component: SiteContentManagement, meta: { title: 'Tampilan & Profil Instansi', description: 'Kelola tema sistem, visi-misi, dan struktur organisasi.', permission: 'settings.view' } },
@@ -119,7 +120,12 @@ const router = createRouter({
       'data-tematik': 't8m4', layers: 'l3q7', wilayah: 'w6n2', pengguna: 'u9c5', 'hak-akses': 'h4v8',
       laporan: 'r2k6', 'audit-log': 'a5d1', pengaturan: 's7p3'
     }).map(([legacy, opaque]) => ({ path: `/admin/${legacy}`, redirect: `/a7k2/${opaque}` })),
-    { path: '/:pathMatch(.*)*', name: 'dynamic-route-resolver', component: PublicLanding },
+    {
+      path: '/:pathMatch(.*)*',
+      name: 'dynamic-route-resolver',
+      component: NotFound,
+      meta: { layout: 'public' },
+    }
   ],
 })
 
@@ -156,7 +162,7 @@ router.beforeEach(async (to) => {
       const target = router.resolve({ name: routeName })
       return { name: routeName, query: to.query, hash: to.hash, replace: true }
     }
-    return { name: 'public.home', replace: true }
+    return true
   }
 
   const auth = useAuthStore()
