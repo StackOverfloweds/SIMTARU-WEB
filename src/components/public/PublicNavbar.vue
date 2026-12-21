@@ -129,6 +129,7 @@ watch(() => route.fullPath, () => {
 })
 
 onMounted(() => {
+  console.info('[simtaru-navbar-build] navbar-debug-20261221-01')
   window.addEventListener('scroll', onScroll, { passive: true })
   loadBranding()
 })
