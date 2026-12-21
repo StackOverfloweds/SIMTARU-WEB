@@ -18,14 +18,10 @@ const services = [
   { icon: MessageSquareText, number: '04', title: 'Layanan Pengaduan', text: 'Sampaikan aspirasi dan laporan terkait informasi tata ruang.', to: '/pengaduan' },
 ]
 
-// Backend menjadi sumber utama foto kolase. Foto lokal hanya fallback darurat.
-const fallbackHeroSlides = [
-  { src: '/Golden-Hour Circular Campus Masterplan.png', alt: 'Tampak udara kawasan pada golden hour', title: 'Tampak udara kawasan' },
-  { src: '/Golden-Hour Circular Campus Panorama-1.png', alt: 'Panorama kawasan dan lanskap sekitar', title: 'Panorama kawasan' },
-  { src: '/Golden Hour Circular Campus Panorama-2.png', alt: 'Perspektif kompleks pemerintahan', title: 'Perspektif kompleks' },
-  { src: '/Golden-Hour Circular Forest Campus-3.png', alt: 'Kawasan hijau dan bangunan', title: 'Kawasan hijau' },
-]
-const heroSlides = ref([...fallbackHeroSlides])
+// Hero collage foto berasal sepenuhnya dari backend (lihat HeroSlideManagement di admin panel).
+// Tidak ada fallback gambar statis: saat API kosong/gagal, collage dikosongkan dan hero
+// hanya menampilkan gradient latar (lihat .landing-hero__shade), bukan gambar rusak.
+const heroSlides = ref([])
 const cardOrder = ref([0, 1, 2, 3])
 const collagePaused = ref(false)
 const parallaxX = ref(0)
@@ -129,15 +125,14 @@ async function loadHeroSlides() {
         image.src = slide.src
       })))
       if (requestId !== heroSlideRequestId) return
-      const availableSlides = backendSlides.filter((slide, index) => preloadResults[index])
-      heroSlides.value = availableSlides.length ? availableSlides : [...fallbackHeroSlides]
+      heroSlides.value = backendSlides.filter((slide, index) => preloadResults[index])
     } else {
-      heroSlides.value = [...fallbackHeroSlides]
+      heroSlides.value = []
     }
   } catch (error) {
     if (requestId !== heroSlideRequestId) return
-    heroSlides.value = [...fallbackHeroSlides]
-    console.warn('Gagal mengambil foto kolase dari backend. Menggunakan foto fallback.', error)
+    heroSlides.value = []
+    console.warn('Gagal mengambil foto kolase dari backend. Hero akan tampil tanpa foto (gradient saja).', error)
   }
   // Simpan seluruh indeks slide; template hanya menampilkan maksimal lima kartu sekaligus.
   cardOrder.value = heroSlides.value.map((_, index) => index)
