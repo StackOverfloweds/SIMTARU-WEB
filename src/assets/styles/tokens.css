@@ -1,9 +1,9 @@
 :root {
   color-scheme: light;
-  --color-primary: var(--color-primary);
-  --color-primary-dark: var(--color-primary-dark);
+  --color-primary: #17366B;
+  --color-primary-dark: #10264B;
   --color-primary-light: #244B88;
-  --color-accent: var(--color-accent);
+  --color-accent: #F7C928;
   --color-accent-hover: #E9B916;
   --color-background: #F4F7FC;
   --color-surface: #FFFFFF;
