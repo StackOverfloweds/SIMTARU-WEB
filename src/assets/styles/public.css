@@ -133,23 +133,18 @@
     position: fixed;
     inset: 0 0 auto;
     z-index: 1100;
-    background: rgba(16, 38, 75, 0.12);
+    background: color-mix(in srgb, var(--color-primary-dark) 18%, transparent);
     border-bottom: 1px solid rgba(255, 255, 255, 0.18);
     color: #fff;
-    transition: background-color 0.28s, border-color 0.28s, color 0.28s, box-shadow 0.28s, backdrop-filter 0.28s;
-    /* Force its own compositor layer so Chromium doesn't paint a stale frame
-       over the animated hero background on first load. */
-    transform: translateZ(0);
-    will-change: background-color;
+    transition: background-color 0.28s, border-color 0.28s, color 0.28s, box-shadow 0.28s;
   }
-  
+
   .public-nav--scrolled,
   .public-nav--open {
-    background: rgba(255, 255, 255, 0.96);
-    border-color: #e7ebf2;
-    box-shadow: 0 8px 30px rgba(16, 38, 75, 0.09);
-    color: var(--color-primary);
-    backdrop-filter: blur(18px);
+    background: var(--color-primary-dark);
+    border-color: color-mix(in srgb, var(--color-primary-dark) 70%, #000 10%);
+    box-shadow: 0 8px 30px rgba(0, 0, 0, 0.18);
+    color: #fff;
   }
   
   .public-nav__inner {
