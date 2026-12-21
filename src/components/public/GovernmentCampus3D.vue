@@ -485,7 +485,7 @@ function addForest(parent, zones) {
       dummy.rotation.set(r * 0.3, r * 6, r * 0.2)
       dummy.updateMatrix(); crowns.setMatrixAt(i, dummy.matrix)
       crowns.setColorAt(i, palette[Math.floor(r * 997) % palette.length])
-    })
+   })
     trunks.castShadow = true
     crowns.castShadow = true
     crowns.receiveShadow = true
@@ -891,19 +891,29 @@ function zoomOut() {
 }
 
 onMounted(() => {
-  try { makeScene(); animate() }
+  try {
+    makeScene()
+    animate()
+    // Kontainer (grid 2 kolom di landing page) kadang belum final-width saat
+    // frame pertama ini jalan, jadi canvas ter-render lebih sempit dari
+    // kotaknya (sisa area menampilkan background placeholder, bukan 3D).
+    // Paksa resize lagi setelah layout benar-benar settle.
+    requestAnimationFrame(resize)
+    window.addEventListener('load', resize)
+  }
   catch (e) { console.error('3D campus initialization failed:', e); error.value = 'Visualisasi 3D tidak dapat dimuat pada perangkat ini.' }
 })
 onBeforeUnmount(() => {
   if (frameId) cancelAnimationFrame(frameId)
   if (tweenId) cancelAnimationFrame(tweenId)
+  window.removeEventListener('load', resize)
   resizeObserver?.disconnect()
   controls?.dispose()
   if (scene) scene.traverse(obj => {
     obj.geometry?.dispose()
     const mats = Array.isArray(obj.material) ? obj.material : [obj.material]
     mats.forEach(m => { if (m) { m.map?.dispose(); m.dispose() } })
-  })
+ })
   matCache.clear()
   facadeMatCache.clear()
   fasciaCache.clear()
