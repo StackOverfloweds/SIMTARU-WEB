@@ -539,15 +539,24 @@ async function loadGis({ refresh = false } = {}) {
       hasFocusedLayer = false
     }
     const [datasetResponse, planResponse] = await Promise.all([
-      simtaruApi.gis.publicDatasets({ per_page: 100, status: 'imported' }),
+      // Jangan saring dataset lewat status 'imported' saja: satu layer lain
+      // yang gagal diimpor bisa menandai seluruh dataset 'import_failed'
+      // walau layer lain di dalamnya sukses. Endpoint publicLayers() di
+      // bawah sudah memfilter per-layer (import_status) dengan benar,
+      // jadi penyaringan di level dataset di sini cukup dilonggarkan.
+      simtaruApi.gis.publicDatasets({ per_page: 100 }),
       simtaruApi.gis.publicPlans({ per_page: 100 }),
     ])
     const datasetRows = getRows(datasetResponse)
     datasets.value = datasetRows
     planItems.value = getRows(planResponse)
     // Daftar layer tiap dataset diminta paralel (sebelumnya berurutan satu per satu).
+    // Dataset tidak lagi disaring status 'imported' di atas, jadi dataset yang
+    // belum selesai diproses (pending/importing) bisa saja ada di sini dan
+    // endpoint ini akan menolaknya (404) — tangkap per-dataset supaya satu
+    // dataset yang belum siap tidak menggagalkan seluruh Promise.all.
     const layerGroups = await Promise.all(datasetRows.map(dataset =>
-      simtaruApi.gis.publicLayers(dataset.id, { per_page: 100 }).then(getRows)))
+      simtaruApi.gis.publicLayers(dataset.id, { per_page: 100 }).then(getRows).catch(() => [])))
     const collected = []
     datasetRows.forEach((dataset, datasetIndex) => {
       for (const layer of layerGroups[datasetIndex]) {
