@@ -1104,8 +1104,8 @@
   /* ==========================================================================
      Responsive Media Queries
      ========================================================================== */
-  /* Keep the public navigation readable before the desktop menu becomes cramped. */
-  @media (max-width: 1180px) {
+  /* Desktop menu items + brand + login need ~860px; overflow measured to start at ~814px, so 940px keeps a safety margin without dropping to mobile mode too early. */
+  @media (max-width: 940px) {
     .public-nav__inner {
       width: calc(100% - 40px);
       min-height: 76px;
