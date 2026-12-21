@@ -2,6 +2,7 @@
 import { onMounted, onUnmounted, ref } from 'vue'
 import { ArrowRight, ArrowUpRight, MapPinned, FileText, Newspaper, MessageSquareText, ClipboardCheck, Users, Layers3, ShieldCheck, Compass } from 'lucide-vue-next'
 import GovernmentCampus3D from '@/components/public/GovernmentCampus3D.vue'
+import RegionalLeadership from '@/components/public/RegionalLeadership.vue'
 import { simtaruApi } from '@/services/simtaru'
 import { unwrap, API_BASE_URL } from '@/services/api'
 
@@ -332,6 +333,8 @@ onUnmounted(() => { if (countersPoller) window.clearInterval(countersPoller) })
       <button type="button" class="landing-intro__skip" @click="skipIntro">Lewati intro</button>
     </div>
   </Transition>
+
+  <RegionalLeadership />
 
   <section id="profil" class="intro-section page-container">
     <div class="intro-section__label"><span>01</span> TENTANG SIMTARU</div>
