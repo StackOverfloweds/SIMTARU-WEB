@@ -177,7 +177,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="min-h-screen bg-page">
+  <div class="min-h-screen bg-page" :class="{ 'has-fixed-nav': showPublicChrome }">
     <Transition name="splash">
       <div v-if="showSplash" class="splash-screen">
         <div class="splash-orb splash-orb--one"></div>
@@ -264,9 +264,6 @@ onMounted(async () => {
 @import './assets/styles/admin.css';
 @import './assets/styles/webgis.css';
 
-#app > .min-h-screen {
-  padding-top: 0 !important;
-}
 
 .splash-screen {
   position: fixed;
