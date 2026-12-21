@@ -1,6 +1,10 @@
-# List Pekerjaan — Navbar Production & Hero Image Backend
+# List Pekerjaan — Navbar Production, Hero Image Backend & GovernmentCampus3D
 
-Dokumen ini adalah single source of truth untuk audit dan perbaikan navbar production serta migrasi hero image ke backend. Diperbarui: 2026-12-21.
+Dokumen ini adalah single source of truth untuk audit dan perbaikan navbar production, migrasi hero image ke backend, dan peningkatan visual komponen 3D `GovernmentCampus3D`. Diperbarui: 2026-12-21.
+
+---
+
+# Bagian A — Navbar Production & Hero Image Backend
 
 ## 1. Branch dan commit yang diperiksa
 
@@ -83,3 +87,68 @@ Sebagai pembanding, file branding logo di `/storage/branding/...png` **berhasil*
 2. **Konfirmasi final navbar**: perlu screenshot ulang di production dengan metodologi reload-di-tab-yang-sama (bukan incognito baru tiap kali) untuk memastikan fix `9bb2f79` benar-benar menghilangkan bug di percobaan pertama maupun berikutnya.
 3. Perubahan `PublicLanding.vue` (hapus fallback hero statis) **belum di-commit/push** — menunggu review kamu.
 4. Observasi tambahan (bukan blocker): saat pengecekan, file statis lama (`Golden-Hour Circular Campus Masterplan.png`) masih sempat terdeteksi "200 OK" di production beberapa saat setelah dihapus dari git — mengindikasikan proses deploy di VPS (`deploy-frontend.sh`) mungkin tidak selalu membersihkan file lama di folder `dist` secara menyeluruh saat swap build baru. Tidak mendesak, tapi layak diperiksa oleh pengelola VPS agar tidak ada asset basi yang nyangkut di masa depan.
+5. **Navbar — update lanjutan**: `color-mix()`/`rgba()` transparan pada `.public-nav` terbukti tetap me-render salah (putih) di posisi atas pada browser/GPU pengguna (Chromium + Intel/NVIDIA Optimus + Wayland), meski CSS, cache tema, dan async-race sudah diperbaiki. Sebagai solusi final-pragmatis, `.public-nav` diubah jadi **solid** (`var(--color-primary-dark)`) di semua state (lihat commit berikutnya setelah `9bb2f79`) — mengorbankan efek transparan demi keandalan render yang terbukti konsisten benar di setiap pengujian solid sejauh ini. Status: kode sudah diubah, build lokal sukses, **belum commit/push**, menunggu review dan konfirmasi visual production.
+
+---
+
+# Bagian B — GovernmentCampus3D: Redesign & Realistic 3D Enhancement
+
+## 1. Ruang lingkup permintaan
+
+Audit visual + peningkatan kualitas 3D pada `src/components/public/GovernmentCampus3D.vue` (Three.js, prosedural, berbasis koordinat piksel dari foto referensi 1024×1024), mengacu pada gambar referensi `kutai_barat_3d_hd.jpg.jpeg` (tata letak kawasan pemerintahan aerial). Permintaan mencakup 12 area: geometri bangunan, jalan, vegetasi, material/warna, kamera, lighting, performa, dan pengujian.
+
+**Keterbatasan penting yang harus dicatat jujur**: sesi ini **tidak punya akses browser/WebGL** (Claude in Chrome sempat ditawarkan tapi dilanjutkan tanpa itu oleh user). Semua perubahan di bawah diverifikasi lewat **pembacaan kode, logika geometri, dan `npm run build` + `npm run dev` (server menyala, tidak ada crash module)** — **BUKAN** lewat screenshot/visual render WebGL yang sebenarnya. Sesuai instruksi task ini sendiri ("Jangan menyatakan pekerjaan selesai jika hasil visual belum diperiksa"), pekerjaan ini **belum bisa diklaim selesai/final** sampai ada konfirmasi visual dari user menjalankan `npm run dev` dan membuka halaman yang memuat komponen ini di browser.
+
+## 2. File yang diubah
+
+- `src/components/public/GovernmentCampus3D.vue` — satu-satunya file yang diubah. Layout/tata-letak kawasan (posisi piksel plaza, gedung, jalan, bundaran) **dipertahankan seluruhnya**, sesuai batasan task; perubahan murni pada *bagaimana* tiap elemen dibangun secara geometris.
+
+## 3. Perubahan sistem geometri bangunan (`addBuilding`)
+
+- **Fasad bertekstur** (`facadeMaterial`): jendela berbingkai + pembagian lantai + pintu digambar lewat `CanvasTexture` unik per (warna dinding, aspek rasio, jumlah lantai, ada-pintu), di-cache (`facadeMatCache`). Diterapkan sebagai `material` array per-wajah pada `BoxGeometry` (sisi memanjang dapat tekstur fasad, sisi lain dinding polos) — **tidak menambah draw call** dibanding sebelumnya (tetap 1 mesh per badan bangunan), sesuai arahan "hindari banyak objek individual, pakai instancing/geometri gabungan".
+- **Podium/plinth** tipis di bawah setiap bangunan (opsi `o.podium`, default aktif) — menambah kedalaman visual murah (1 box tambahan).
+- **Portico** (opsi `o.portico: n`) — kolom + atap teras, dipasang pada 2 bangunan utama (gedung pusat & paviliun depan plaza) agar terlihat seperti gedung pemerintahan sungguhan.
+- **Tangga + pintu masuk** (opsi `o.entrance: true`) — 3 anak tangga mengecil + tekstur pintu pada fasad, dipasang pada bangunan yang sama dengan portico.
+- **Atap**: 3 gaya — `hip` (limas, overhang diperbesar + fascia ring), `gable`/default (pelana, overhang + ridge cap/bubungan), dan baru: `flat` (atap datar + parapet, dipakai 2 bangunan bergaya modern beratap abu-abu).
+- Semua ~60 pemanggilan `addBuilding`/`B(...)` yang sudah ada **tidak diubah posisinya**, hanya 4 panggilan yang ditandai opsi baru (`entrance`, `portico`, `flat`) untuk variasi.
+
+## 4. Perubahan geometri jalan (`addRoad`)
+
+- Garis tepi jalan (edge line) di kedua sisi.
+- Marka tengah: **garis putus-putus** (`dashedLine`, berbasis box kecil mengikuti kurva) menggantikan garis solid tipis untuk jalan tanpa median; median hijau tetap untuk jalan yang sudah pakai opsi `median`.
+- **Kerb + trotoar** otomatis di kedua sisi untuk jalan lebar ≥1.8 (offset kurva via `pointNormals`/`offsetPts`, fungsi baru, reusable).
+- `roadLines` kini menyimpan `half` yang sudah memperhitungkan lebar trotoar, supaya penempatan pohon (`blocked()`) tidak menembus trotoar baru.
+
+## 5. Perubahan vegetasi (`addForest` + baru)
+
+- 3 spesies pohon (kanopi lebar/eksisting, tinggi-meruncing, ornamental-kecil), masing-masing `InstancedMesh` terpisah (total 6 instanced mesh, tetap sangat murah), dipilih acak per titik lewat RNG deterministik (`mulberry32`) yang sama seperti sebelumnya (hasil tetap reproducible).
+- **Pagar tanaman baru** (`addHedge`, `InstancedMesh` baris semak mengikuti kurva): dipasang melingkari plaza pusat, dan menggantikan strip datar "pagar tanaman median bawah" di halaman depan dengan baris semak 3D sungguhan.
+
+## 6. Perubahan material, warna, dan lighting
+
+- Palet warna tidak dirombak total (sudah cukup natural/terracotta/cream sesuai tabel task) — fokus perbaikan ada di penambahan fascia (warna atap digelapkan otomatis via `fasciaMat`) dan podium batu netral.
+- Lighting: tambah **fill light** lembut dari arah berlawanan sun (tanpa shadow map, murah) supaya bayangan tidak terlalu gelap; sun diberi `shadow.bias` untuk kurangi shadow acne pada geometri atap/fascia baru; warna sun sedikit dihangatkan.
+
+## 7. Perubahan kontrol kamera
+
+- 3 preset: **Overview** (default lama), **Building View** (fokus dekat ke gedung utama), **Ground** (sudut rendah dekat tanah/fasad) — transisi halus via tween `lerpVectors` + easing (bukan loncat instan).
+- `minDistance` diperkecil (40→16) dan `maxPolarAngle` diperbesar (0.47π→0.49π) agar kamera bisa zoom lebih dekat & melihat fasad dari sudut rendah, tetap dijamin tidak ke bawah tanah (polar angle masih <0.5π).
+- `zoomIn`/`zoomOut` diperbaiki agar mengarah ke `controls.target` yang benar (sebelumnya asumsi target selalu di origin — jadi salah arah kalau dipakai bersama preset `building`/`ground`).
+- Tombol preset baru di UI (disembunyikan di layar <620px untuk jaga ruang mobile; tombol zoom/reset inti tetap ada di semua ukuran layar).
+
+## 8. Perbaikan tambahan (cleanup, di luar permintaan eksplisit tapi relevan ke §9 performa/cleanup)
+
+- `solids`/`rects`/`roadLines` (array level-modul) sebelumnya **tidak pernah direset** saat komponen unmount — berarti remount berulang (mis. navigasi SPA bolak-balik ke halaman beranda) akan menumpuk data lama tanpa batas dan lambat laun merusak logika penempatan pohon. Sekarang direset di `onBeforeUnmount`, sejalan dengan cache material (`matCache`, `facadeMatCache`, `fasciaCache`) yang juga baru ditambahkan untuk tekstur fasad.
+
+## 9. Hasil build dan testing
+
+- `npm run build` — sukses berulang kali di setiap tahap perubahan, tidak ada error.
+- `npm run dev` — server menyala normal, halaman merespons HTTP 200, tidak ada crash saat module load.
+- **BELUM diuji**: tampilan visual nyata di browser (seluruh §11 pada permintaan task — zoom, rotasi, preset kamera, detail bangunan dari berbagai sudut, jalan/marka/trotoar, vegetasi, responsivitas, error WebGL/memory leak). Ini murni karena keterbatasan akses browser di sesi ini, BUKAN karena diasumsikan beres.
+
+## 10. Hal yang belum sempurna / belum selesai
+
+1. **Verifikasi visual — prioritas tertinggi**: jalankan `npm run dev`, buka halaman yang menampilkan `GovernmentCampus3D` (landing page), lalu kirim screenshot dari beberapa sudut (Overview, Building View, Ground, zoom dekat ke gedung utama, rotasi 360°) supaya iterasi detail visual (proporsi jendela, posisi kolom portico, kerapatan pohon, dll.) bisa disesuaikan — bagian ini **sangat mungkin butuh penyesuaian angka/posisi** begitu benar-benar terlihat.
+2. Tidak semua ~60 bangunan pendukung mendapat `entrance`/`portico` individual (hanya 2 bangunan utama) — sesuai arahan task ("bangunan pendukung tingkat detail lebih rendah untuk performa"), tapi berarti variasi detail masih condong ke gedung utama saja.
+3. Pengujian performa (FPS, draw call count, memory) belum diukur dengan profiler nyata — hanya diyakini aman secara teoritis karena tetap pakai `InstancedMesh`/material-array (bukan geometri individual baru dalam jumlah besar).
+4. Pengujian tablet/mobile asli (bukan hanya CSS breakpoint `@media max-width:620px` untuk tombol preset) belum dilakukan di perangkat/emulator sungguhan.

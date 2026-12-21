@@ -2,13 +2,14 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
-import { Layers3, MapPinned, RotateCcw, Maximize2, RefreshCw, LoaderCircle, Info, Search, Ruler, Square, X } from 'lucide-vue-next'
+import { Layers3, MapPinned, RotateCcw, Maximize2, RefreshCw, LoaderCircle, Info, Search, Ruler, Square, X, Crosshair, MapPin, Copy, Trash2, Check } from 'lucide-vue-next'
 import { simtaruApi } from '../services/simtaru'
 import { unwrap, apiMessage } from '../services/api'
 import { validFeature, featuresBounds, darkenColor } from '../utils/webgisGeometry'
 import '../utils/leafletCanvasGuard'
 import { createIncrementalBuilder, runWithLimit } from '../utils/webgisBuilder'
 import { BASEMAPS, DEFAULT_BASEMAP, PANES, basemapHasSeparateLabels, createMapPanes, mountBasemap, unmountBasemap, unmountLabels, setLabelsVisible } from '../utils/webgisBasemaps'
+import { haversineDistance, polygonArea, formatDistance, formatArea, formatLatLng, copyText } from '../utils/webgisMapTools'
 
 const mapElement = ref(null)
 // Instance Leaflet wajib shallowRef: ref() biasa membungkusnya dengan reactive proxy
@@ -38,6 +39,20 @@ const measurePoints = ref([])
 const measureResult = ref('')
 const measureLayer = ref(null)
 const measureHint = computed(() => measureMode.value === 'distance' ? 'Klik titik-titik pada peta. Klik dua kali untuk menyelesaikan pengukuran.' : 'Klik titik-titik pada peta untuk membentuk poligon. Klik dua kali untuk menyelesaikan pengukuran.')
+
+// Tool koordinat: baca posisi kursor secara langsung, lalu "tarik" (pin) satu
+// titik untuk disalin. Tool titik kustom: buat penanda sendiri di peta atau
+// lewat input lat/lng manual. Keduanya hanya berlaku untuk sesi ini (tidak
+// disimpan ke server) dan saling eksklusif dengan measureMode di atas.
+const activeTool = ref('')
+const hoverCoordinate = ref(null)
+const pinnedCoordinate = ref(null)
+const coordinateCopied = ref(false)
+const customPoints = ref([])
+const customPointForm = ref({ lat: '', lng: '', label: '' })
+let coordinateMarker = null
+let customPointsLayer = null
+let customPointSeq = 0
 const selectedFeature = ref(null)
 const activePanel = ref('layers')
 const defaultCenter = [-0.49, 115.76]
@@ -241,7 +256,7 @@ function createLayerState(layer, entry) {
   })
   // Satu listener pada grup (event delegation), bukan satu listener per feature.
   group.on('click', event => {
-    if (measureMode.value) return
+    if (measureMode.value || activeTool.value) return
     const feature = (event.propagatedFrom || event.layer)?.feature
     if (feature) selectFeature(identity, feature)
   })
@@ -609,6 +624,7 @@ async function focusSearchResult(result) {
 }
 
 function startMeasurement(mode) {
+  clearTool()
   clearMeasurement()
   measureMode.value = mode
   map.value?.doubleClickZoom?.disable()
@@ -624,35 +640,88 @@ function clearMeasurement() {
   map.value?.doubleClickZoom?.enable()
 }
 
-function haversineDistance(a, b) {
-  const radius = 6371008.8
-  const rad = value => value * Math.PI / 180
-  const dLat = rad(b.lat - a.lat)
-  const dLng = rad(b.lng - a.lng)
-  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLng / 2) ** 2
-  return 2 * radius * Math.asin(Math.sqrt(h))
+function startTool(name) {
+  clearMeasurement()
+  if (activeTool.value === name) { clearTool(); return }
+  clearTool()
+  activeTool.value = name
 }
 
-function polygonArea(points) {
-  const radius = 6378137
-  const coordinates = points.map(point => [point.lng * Math.PI / 180, point.lat * Math.PI / 180])
-  let total = 0
-  for (let i = 0; i < coordinates.length; i += 1) {
-    const current = coordinates[i]
-    const next = coordinates[(i + 1) % coordinates.length]
-    total += (next[0] - current[0]) * (2 + Math.sin(current[1]) + Math.sin(next[1]))
+function clearTool() {
+  activeTool.value = ''
+  hoverCoordinate.value = null
+  pinnedCoordinate.value = null
+  coordinateCopied.value = false
+  coordinateMarker?.remove()
+  coordinateMarker = null
+}
+
+function handleToolMouseMove(event) {
+  if (activeTool.value !== 'coordinate') return
+  hoverCoordinate.value = event.latlng
+}
+
+function handleToolClick(event) {
+  if (!activeTool.value) return
+  if (activeTool.value === 'coordinate') {
+    pinnedCoordinate.value = event.latlng
+    coordinateCopied.value = false
+    coordinateMarker?.remove()
+    coordinateMarker = L.circleMarker(event.latlng, {
+      pane: PANES.measure, radius: 6, color: '#1d7a5f', weight: 2, fillColor: '#2fae82', fillOpacity: .9,
+    }).addTo(map.value)
+    return
   }
-  return Math.abs(total * radius * radius / 2)
+  if (activeTool.value === 'point') addCustomPointAt(event.latlng)
+}
+
+async function copyPinnedCoordinate() {
+  if (!pinnedCoordinate.value) return
+  coordinateCopied.value = await copyText(formatLatLng(pinnedCoordinate.value))
+  if (coordinateCopied.value) window.setTimeout(() => { coordinateCopied.value = false }, 1800)
+}
+
+function renderCustomPoint(point) {
+  const marker = L.marker([point.lat, point.lng], { pane: PANES.measure })
+    .bindPopup(`<strong>${point.label}</strong><br>${point.lat.toFixed(6)}, ${point.lng.toFixed(6)}`)
+  marker.addTo(customPointsLayer)
+  point.marker = marker
+}
+
+function addCustomPointAt(latlng, label) {
+  customPointSeq += 1
+  const point = { id: customPointSeq, lat: latlng.lat, lng: latlng.lng, label: label || `Titik ${customPointSeq}` }
+  customPointsLayer ||= L.layerGroup().addTo(map.value)
+  renderCustomPoint(point)
+  customPoints.value = [...customPoints.value, point]
+}
+
+function addCustomPointFromForm() {
+  const lat = Number(customPointForm.value.lat)
+  const lng = Number(customPointForm.value.lng)
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) return
+  addCustomPointAt({ lat, lng }, customPointForm.value.label.trim() || undefined)
+  customPointForm.value = { lat: '', lng: '', label: '' }
+}
+
+function removeCustomPoint(id) {
+  const point = customPoints.value.find(item => item.id === id)
+  point?.marker?.remove()
+  customPoints.value = customPoints.value.filter(item => item.id !== id)
+}
+
+function clearCustomPoints() {
+  customPoints.value.forEach(point => point.marker?.remove())
+  customPoints.value = []
 }
 
 function finishMeasurement() {
   const points = measurePoints.value
   if (measureMode.value === 'distance' && points.length >= 2) {
     const meters = points.slice(1).reduce((sum, point, index) => sum + haversineDistance(points[index], point), 0)
-    measureResult.value = meters >= 1000 ? `${(meters / 1000).toFixed(3)} km` : `${meters.toFixed(2)} m`
+    measureResult.value = formatDistance(meters)
   } else if (measureMode.value === 'area' && points.length >= 3) {
-    const area = polygonArea(points)
-    measureResult.value = area >= 1000000 ? `${(area / 1000000).toFixed(4)} km²` : `${(area / 10000).toFixed(2)} ha`
+    measureResult.value = formatArea(polygonArea(points))
   }
   if (measureLayer.value) measureLayer.value.setStyle?.({ color: '#d18b27', weight: 3, fillOpacity: .16 })
 }
@@ -717,6 +786,9 @@ onMounted(async () => {
   L.control.zoom({ position: 'topright' }).addTo(map.value)
   map.value.on('click', handleMeasureClick)
   map.value.on('dblclick', handleMeasureDoubleClick)
+  map.value.on('click', handleToolClick)
+  map.value.on('mousemove', handleToolMouseMove)
+  map.value.on('mouseout', () => { if (activeTool.value === 'coordinate') hoverCoordinate.value = null })
 
   resizeObserver = new ResizeObserver(() => {
     map.value?.invalidateSize({ pan: false })
@@ -728,6 +800,10 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   resizeObserver?.disconnect()
   clearMeasurement()
+  clearTool()
+  clearCustomPoints()
+  customPointsLayer?.remove()
+  customPointsLayer = null
   disableBaseMap()
   layerStates.clear()
   geojsonCache.clear()
@@ -775,12 +851,39 @@ onBeforeUnmount(() => {
         <div class="webgis-map-measure-tools">
           <button :class="{ active: measureMode === 'distance' }" title="Ukur jarak" @click="measureMode === 'distance' ? clearMeasurement() : startMeasurement('distance')"><Ruler :size="15"/></button>
           <button :class="{ active: measureMode === 'area' }" title="Ukur luas" @click="measureMode === 'area' ? clearMeasurement() : startMeasurement('area')"><Square :size="15"/></button>
+          <button :class="{ active: activeTool === 'coordinate' }" title="Lihat &amp; salin koordinat" @click="startTool('coordinate')"><Crosshair :size="15"/></button>
+          <button :class="{ active: activeTool === 'point' }" title="Buat titik koordinat sendiri" @click="startTool('point')"><MapPin :size="15"/></button>
           <button v-if="measurePoints.length || measureResult" title="Hapus pengukuran" @click="clearMeasurement"><X :size="15"/></button>
         </div>
         <div v-if="measureMode || measureResult" class="webgis-measure-status">
           <strong>{{ measureMode ? (measureMode === 'distance' ? 'Pengukuran jarak aktif' : 'Pengukuran luas aktif') : 'Hasil pengukuran' }}</strong>
           <span>{{ measureMode ? measureHint : measureResult }}</span>
           <small v-if="measureMode">Klik dua kali pada titik terakhir untuk selesai.</small>
+        </div>
+        <div v-if="activeTool === 'coordinate'" class="webgis-measure-status">
+          <strong>Baca koordinat</strong>
+          <span>{{ hoverCoordinate ? formatLatLng(hoverCoordinate) : 'Gerakkan kursor pada peta...' }}</span>
+          <small v-if="pinnedCoordinate">Titik disematkan: {{ formatLatLng(pinnedCoordinate) }}</small>
+          <button v-if="pinnedCoordinate" type="button" class="webgis-coord-copy" @click="copyPinnedCoordinate">
+            <Check v-if="coordinateCopied" :size="12"/><Copy v-else :size="12"/> {{ coordinateCopied ? 'Tersalin' : 'Salin koordinat' }}
+          </button>
+          <small>Klik peta untuk menyematkan titik yang ingin disalin.</small>
+        </div>
+        <div v-if="activeTool === 'point'" class="webgis-measure-status webgis-point-panel">
+          <strong>Buat titik kustom</strong>
+          <span>Klik peta untuk menaruh titik, atau isi koordinat manual:</span>
+          <div class="webgis-point-form">
+            <input v-model="customPointForm.lat" type="number" step="any" placeholder="Lintang (lat)">
+            <input v-model="customPointForm.lng" type="number" step="any" placeholder="Bujur (lng)">
+            <input v-model="customPointForm.label" type="text" placeholder="Label (opsional)">
+            <button type="button" @click="addCustomPointFromForm">Tambah</button>
+          </div>
+          <ul v-if="customPoints.length" class="webgis-point-list">
+            <li v-for="point in customPoints" :key="point.id">
+              <span><b>{{ point.label }}</b><small>{{ point.lat.toFixed(5) }}, {{ point.lng.toFixed(5) }}</small></span>
+              <button type="button" title="Hapus titik" @click="removeCustomPoint(point.id)"><Trash2 :size="12"/></button>
+            </li>
+          </ul>
         </div>
         <div class="webgis-map-canvas simtaru-map-stack">
           <div ref="mapElement" class="simtaru-leaflet-map"></div>
@@ -917,6 +1020,17 @@ onBeforeUnmount(() => {
 .webgis-map-measure-tools button.active,.webgis-map-measure-tools button:hover{background:#edf3fb;color:#244f86}
 .webgis-measure-status{position:absolute;z-index:6;top:112px;right:62px;display:grid;gap:4px;max-width:290px;padding:10px 12px;border:1px solid #e3eaf2;border-radius:8px;background:#fff;box-shadow:0 5px 18px rgba(20,43,73,.12)}
 .webgis-measure-status strong{font-size:9px;color:#304b6c}.webgis-measure-status span,.webgis-measure-status small{font-size:8px;color:#7b8ba0;line-height:1.5}
+.webgis-coord-copy{display:flex;align-items:center;gap:5px;width:max-content;padding:5px 9px;border:1px solid #cfe3d8;border-radius:6px;background:#eefbf2;color:#1f8c53;font-size:8px;font-weight:800;cursor:pointer}
+.webgis-point-panel{max-width:230px}
+.webgis-point-form{display:grid;gap:5px;margin-top:3px}
+.webgis-point-form input{padding:6px 8px;border:1px solid #e3eaf2;border-radius:6px;font-size:9px;color:#3c4c63}
+.webgis-point-form button{padding:6px 8px;border:0;border-radius:6px;background:#244f86;color:#fff;font-size:9px;font-weight:800;cursor:pointer}
+.webgis-point-list{list-style:none;display:grid;gap:5px;margin:6px 0 0;padding:0;max-height:140px;overflow:auto}
+.webgis-point-list li{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:5px 7px;border:1px solid #edf1f5;border-radius:6px;background:#f9fafc}
+.webgis-point-list li span{display:grid;gap:1px;min-width:0}
+.webgis-point-list li b{font-size:9px;color:#304b6c}
+.webgis-point-list li small{font-size:8px;color:#8998aa}
+.webgis-point-list li button{flex:none;border:0;background:transparent;color:#b35b50;cursor:pointer}
 .webgis-feature-search-results{display:grid;gap:4px;margin:9px 0;padding:9px;border:1px solid #e6edf5;border-radius:8px;background:#f9fbfd}
 .webgis-feature-search-results>strong{font-size:8px;color:#3f5877}
 .webgis-feature-search-results button{display:grid;gap:3px;padding:7px;border:0;border-radius:5px;background:#fff;text-align:left;cursor:pointer}
