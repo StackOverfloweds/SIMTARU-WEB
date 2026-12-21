@@ -132,6 +132,10 @@ function applyTheme(name, customPalette = null) {
   root.style.setProperty('--color-page', palette.background)
   root.style.setProperty('--color-surface', palette.surface)
   root.style.setProperty('--color-panel', palette.surface)
+
+  try {
+    localStorage.setItem('simtaru-theme-cache', JSON.stringify({ theme: root.dataset.theme, palette }))
+  } catch { /* localStorage disabled/unavailable: next load just skips the sync pre-paint theme */ }
 }
 
 async function loadPublicTheme() {
