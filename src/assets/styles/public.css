@@ -133,16 +133,19 @@
     position: fixed;
     inset: 0 0 auto;
     z-index: 1100;
-    background: color-mix(in srgb, var(--color-primary-dark) 18%, transparent);
+    /* Solid, not alpha-blended: on some GPU/compositor combinations a
+       transparent fixed header over the animated hero paints a stale/wrong
+       frame on first load. A flat background sidesteps that entirely. */
+    background: var(--color-primary-dark);
     border-bottom: 1px solid rgba(255, 255, 255, 0.18);
     color: #fff;
-    transition: background-color 0.28s, border-color 0.28s, color 0.28s, box-shadow 0.28s;
+    transition: border-color 0.28s, box-shadow 0.28s;
   }
 
   .public-nav--scrolled,
   .public-nav--open {
     background: var(--color-primary-dark);
-    border-color: color-mix(in srgb, var(--color-primary-dark) 70%, #000 10%);
+    border-color: rgba(0, 0, 0, 0.3);
     box-shadow: 0 8px 30px rgba(0, 0, 0, 0.18);
     color: #fff;
   }
