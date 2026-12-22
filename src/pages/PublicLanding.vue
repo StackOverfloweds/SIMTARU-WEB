@@ -3,7 +3,6 @@ import { onMounted, onUnmounted, ref } from 'vue'
 import { ArrowRight, ArrowUpRight, MapPinned, FileText, Newspaper, MessageSquareText, ClipboardCheck, Users, Layers3, ShieldCheck, Compass } from 'lucide-vue-next'
 import GovernmentCampus3D from '@/components/public/GovernmentCampus3D.vue'
 import RegionalLeadership from '@/components/public/RegionalLeadership.vue'
-import VisionMissionSection from '@/components/public/VisionMissionSection.vue'
 import { simtaruApi } from '@/services/simtaru'
 import { unwrap, API_BASE_URL } from '@/services/api'
 
@@ -347,8 +346,6 @@ onUnmounted(() => { if (countersPoller) window.clearInterval(countersPoller) })
     </div>
     <aside class="intro-section__aside"><div class="intro-aside-mark"><Compass :size="27"/></div><p>Informasi yang lebih terbuka. Perencanaan ruang yang lebih terarah.</p><span>KUTAI BARAT · KALIMANTAN TIMUR</span></aside>
   </section>
-
-  <VisionMissionSection />
 
   <section id="wilayah" class="region-section">
     <div class="page-container region-layout">
