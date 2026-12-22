@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import {
   Check,
   Eye,
@@ -22,6 +22,11 @@ const loading = ref(false)
 const saving = ref(false)
 const error = ref('')
 const success = ref('')
+// Alert lokal khusus panel Visi & Misi, supaya terlihat tanpa perlu scroll ke
+// atas halaman (pesan `success`/`error` global ada di paling atas halaman).
+const visionFeedback = ref('')
+const visionFeedbackMessage = ref('')
+let visionFeedbackTimer = null
 const logoUrl = ref('')
 const logoInput = ref(null)
 const activeTheme = ref('samudra')
@@ -359,6 +364,16 @@ async function saveVision() {
     },
     'Visi dan misi berhasil disimpan.',
   )
+
+  clearTimeout(visionFeedbackTimer)
+  if (error.value) {
+    visionFeedback.value = 'error'
+    visionFeedbackMessage.value = error.value
+  } else {
+    visionFeedback.value = 'success'
+    visionFeedbackMessage.value = success.value
+  }
+  visionFeedbackTimer = setTimeout(() => { visionFeedback.value = '' }, 4000)
 }
 
 async function chooseTheme(theme) {
@@ -399,6 +414,7 @@ async function saveCustomTheme() {
 }
 
 onMounted(load)
+onBeforeUnmount(() => clearTimeout(visionFeedbackTimer))
 </script>
 <template>
   <section class="site-admin">
@@ -614,28 +630,37 @@ onMounted(load)
           <p>Konten ini ditampilkan pada halaman Profil Publik SIMTARU.</p>
         </div>
       </div>
+      <p v-if="loading" class="field-loading-hint">Memuat data visi &amp; misi yang tersimpan...</p>
       <label>
         Visi
-        <textarea v-model="vision" rows="3" placeholder="Masukkan visi instansi..." />
+        <textarea v-model="vision" rows="3" placeholder="Masukkan visi instansi..." :disabled="loading" />
       </label>
       <div class="mission-head">
         <strong>Misi</strong>
-        <button type="button" @click="addMission">
+        <button type="button" :disabled="loading" @click="addMission">
           <Plus :size="15" />
           Tambah misi
         </button>
       </div>
+      <!-- Nomor "Misi N" otomatis mengikuti urutan baris — jangan diketik manual di isinya. -->
       <div v-for="(item, index) in mission" :key="index" class="mission-row">
-        <span>{{ index + 1 }}</span>
-        <textarea v-model="mission[index]" rows="2" placeholder="Tuliskan misi..." />
-        <button type="button" class="icon-danger" @click="removeMission(index)">
+        <span>Misi {{ index + 1 }}</span>
+        <textarea v-model="mission[index]" rows="2" placeholder="Tuliskan misi..." :disabled="loading" />
+        <button type="button" class="icon-danger" :disabled="loading" @click="removeMission(index)">
           <Trash2 :size="16" />
         </button>
       </div>
-      <button type="button" class="primary" :disabled="saving" @click="saveVision">
+      <button type="button" class="primary" :disabled="saving || loading" @click="saveVision">
         <Save :size="16" />
         Simpan Visi & Misi
       </button>
+      <p v-if="visionFeedback === 'success'" class="feedback success inline">
+        <Check :size="15" />
+        {{ visionFeedbackMessage }}
+      </p>
+      <p v-if="visionFeedback === 'error'" class="feedback error inline">
+        {{ visionFeedbackMessage }}
+      </p>
     </article>
 
     <article class="site-panel">
@@ -1045,7 +1070,7 @@ onMounted(load)
 
 .mission-row {
   display: grid;
-  grid-template-columns: 24px 1fr 34px;
+  grid-template-columns: 56px 1fr 34px;
   align-items: center;
   gap: 8px;
   margin: 8px 0;
@@ -1054,6 +1079,15 @@ onMounted(load)
 .mission-row > span {
   color: #8a9ab0;
   font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.field-loading-hint {
+  margin: 0 0 10px;
+  color: #8a9ab0;
+  font-size: 12px;
+  font-style: italic;
 }
 
 .icon-danger {
@@ -1163,6 +1197,21 @@ onMounted(load)
 
 .success {
   color: #18834f;
+}
+
+.feedback.inline {
+  margin-top: 12px;
+  padding: 9px 12px;
+  border-radius: 9px;
+  font-weight: 600;
+}
+
+.feedback.inline.success {
+  background: #e9f7f1;
+}
+
+.feedback.inline.error {
+  background: #fff1f1;
 }
 
 @media (max-width: 800px) {
