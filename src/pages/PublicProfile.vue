@@ -114,11 +114,12 @@ onMounted(load)
         <div>
           <span class="section-kicker">LANGKAH STRATEGIS</span>
           <h2>Misi</h2>
-          <ol v-if="mission.length">
+          <ul v-if="mission.length" class="mission-list">
             <li v-for="(item, index) in mission" :key="index">
-              {{ item }}
+              <span class="mission-list__index">{{ index + 1 }}.</span>
+              <span class="mission-list__text">{{ item }}</span>
             </li>
-          </ol>
+          </ul>
           <p v-else class="empty-copy">Konten misi belum diisi oleh administrator.</p>
         </div>
       </article>
@@ -244,8 +245,35 @@ onMounted(load)
   white-space: pre-line;
 }
 
-.mission-card ol {
-  padding-left: 20px;
+.mission-list {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mission-list li {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.mission-list__index {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #eaf1f8;
+  color: var(--color-primary);
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.mission-list__text {
   color: #667b93;
   font-size: 13px;
   line-height: 1.9;
